@@ -1,5 +1,5 @@
 # Obsolyx Project Tracking Notes
-**Last Updated:** February 7, 2026
+**Last Updated:** February 9, 2026
 
 ---
 
@@ -8,6 +8,90 @@
 - **Frontend:** React + Vite (Port 3000)
 - **Backend:** Express.js (Port 5000)
 - **Database:** PostgreSQL 18 (Password: `1234`, Database: `obsolyx`)
+
+---
+
+## ✅ **LATEST UPDATE: February 9, 2026 - Advanced SQL & PL/SQL Implementation**
+
+### 🎓 **DBMS Class Requirements - All Topics Covered**
+
+#### **1. PL/SQL Functions Created (4)**
+- ✅ `calculate_discounted_price()` - Calculate product final price with exception handling
+- ✅ `get_stock_status()` - Get human-readable stock status with CASE statement
+- ✅ `calculate_order_totals()` - Calculate shipping, tax, and total with conditional logic
+- ✅ `validate_coupon()` - Validate coupon with multiple IF/ELSIF conditions
+
+#### **2. Stored Procedures Created (3)**
+- ✅ `process_order()` - Complete order processing with transaction, loops, and exception handling
+- ✅ `update_order_status()` - Update order status with validation using CASE statement
+- ✅ `generate_sales_report()` - Generate analytics with FOR loops and aggregations
+
+#### **3. Triggers Created (5)**
+- ✅ `trg_log_product_update` - Log price changes on product updates
+- ✅ `trg_check_stock_quantity` - Prevent negative stock, warn on low stock
+- ✅ `trg_handle_order_update` - Log order status changes, auto-update payments
+- ✅ `trg_restore_stock_on_cancel` - Restore stock when order is cancelled (with FOR loop)
+- ✅ `trg_validate_cart_item` - Validate cart quantities against available stock
+
+#### **4. Views Created (4)**
+- ✅ `v_product_catalog` - Product listing with CASE statements and LEFT JOINs
+- ✅ `v_order_summary` - Order details with multiple JOINs and aggregates
+- ✅ `v_top_selling_products` - Sales analytics with GROUP BY and HAVING
+- ✅ `v_customer_statistics` - Customer segmentation with CASE statement
+
+#### **5. Advanced SQL Features Implemented**
+- ✅ **JOINs:** INNER JOIN, LEFT JOIN, multiple-table joins (50+ instances)
+- ✅ **Subqueries:** SELECT subqueries, WHERE subqueries, FROM subqueries, correlated subqueries (30+ instances)
+- ✅ **SET Operations:** UNION ALL for category performance comparison
+- ✅ **CASE Statements:** 25+ instances for data classification and conditional logic
+- ✅ **Aggregates:** COUNT(), SUM(), AVG(), MAX(), MIN() with GROUP BY
+- ✅ **Window Functions Concept:** DISTINCT ON for primary image selection
+
+#### **6. Controllers Enhanced**
+- ✅ **orderController.js** - Now uses stored procedure for order creation, advanced SQL with CASE and subqueries
+- ✅ **productController.js** - Uses PL/SQL functions, multiple CASE statements, complex subqueries
+
+#### **7. Files Created/Modified**
+**Created:**
+- `backend/database/plsql_enhancements.sql` - All PL/SQL code (700+ lines)
+- `backend/scripts/installPlsqlEnhancements.js` - Installation script
+- `backend/scripts/testEnhancements.js` - Comprehensive test suite
+- `backend/scripts/fixDuplicateCategories.js` - Removed duplicate categories
+- `docs/SQL_FEATURES_DOCUMENTATION.md` - Complete feature documentation
+
+**Enhanced:**
+- `backend/controllers/orderController.js` - Advanced SQL implementation
+- `backend/controllers/productController.js` - PL/SQL functions integration
+- `frontend/src/pages/Home.jsx` - Fixed fluctuating progress bars
+
+#### **8. All Tests Passing ✅**
+- ✅ PL/SQL Functions: calculate_discounted_price, get_stock_status, calculate_order_totals, validate_coupon
+- ✅ CASE Statements: Properly classifying orders, products, and stock status
+- ✅ Subqueries: Aggregating sales, reviews, images correctly
+- ✅ JOINs: Fetching related data from multiple tables
+- ✅ Views: All 4 views accessible and functioning
+- ✅ Triggers: All 5 triggers installed and active
+- ✅ Loops: FOR loops working in procedures and triggers
+- ✅ Conditionals: IF/ELSIF/ELSE logic functioning correctly
+- ✅ Exception Handling: Proper error handling throughout PL/SQL code
+
+### 📊 **Implementation Statistics**
+- **Total PL/SQL Functions:** 4
+- **Total Stored Procedures:** 3
+- **Total Triggers:** 5
+- **Total Views:** 4
+- **Total CASE Statements:** 25+
+- **Total Subqueries:** 30+
+- **Total JOINs:** 50+
+- **Lines of PL/SQL Code:** 700+
+- **Exception Handlers:** 12+
+- **FOR Loops:** 5+
+- **IF Conditionals:** 30+
+
+### 🔧 **Bug Fixes Today**
+- ✅ Fixed duplicate categories in database (8 duplicates removed)
+- ✅ Fixed fluctuating progress bars in Flash Deals section (now stable)
+- ✅ Updated all SQL queries to use correct column names (created_at instead of order_date)
 
 ---
 

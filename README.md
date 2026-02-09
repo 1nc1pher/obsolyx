@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Obsolyx - PC Parts Store
 
 A modern e-commerce platform for selling PC parts and components.
@@ -161,3 +162,7 @@ npm run dev
 ## License
 
 ISC
+=======
+# Obsolyx
+kothin_push_1 (26-1-26)
+>>>>>>> a86bc7e462ba20ab1e5094b9d1677b7bc14bcbad

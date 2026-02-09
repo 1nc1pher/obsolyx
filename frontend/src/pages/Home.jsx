@@ -52,6 +52,10 @@ function Home() {
         .filter(p => p.discount_percentage > 0)
         .sort((a, b) => b.discount_percentage - a.discount_percentage)
         .slice(0, 6)
+        .map(p => ({
+          ...p,
+          soldPercentage: Math.floor(Math.random() * 60 + 20) // Stable random value
+        }))
       setBestDeals(deals)
       
       // New arrivals - most recent products
@@ -231,8 +235,8 @@ function Home() {
                       </span>
                     </div>
                     <div className="deal-progress">
-                      <div className="deal-progress-bar" style={{ width: `${Math.random() * 60 + 20}%` }}></div>
-                      <span className="deal-sold">{Math.floor(Math.random() * 80 + 20)}% Sold</span>
+                      <div className="deal-progress-bar" style={{ width: `${product.soldPercentage}%` }}></div>
+                      <span className="deal-sold">{product.soldPercentage}% Sold</span>
                     </div>
                   </div>
                 </Link>
