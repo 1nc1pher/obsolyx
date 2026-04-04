@@ -3,13 +3,35 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useTheme } from '../context/ThemeContext'
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
+import { useWishlist } from '../context/WishlistContext'
+import { useDialog } from '../context/DialogContext'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl } from '../utils/image'
 import api from '../services/api'
 import './Navbar.css'
+
+const getCategoryPriority = (name) => {
+  const key = String(name || '').toLowerCase()
+
+  if (/cpu|processor/.test(key)) return 1
+  if (/motherboard/.test(key)) return 2
+  if (/memory|\bram\b/.test(key)) return 3
+  if (/graphics|gpu|video\s*card/.test(key)) return 4
+  if (/storage|ssd|hdd|nvme/.test(key)) return 5
+  if (/power|psu/.test(key)) return 6
+  if (/cooling|fan|liquid/.test(key)) return 7
+  if (/case|chassis/.test(key)) return 8
+  if (/monitor|display/.test(key)) return 9
+  if (/peripheral|keyboard|mouse|headset/.test(key)) return 10
+
+  return 50
+}
 
 function Navbar() {
   const { isDarkMode, toggleTheme } = useTheme()
   const { user, isAuthenticated, logout } = useAuth()
-  const { cart } = useCart()
+  const { confirmDialog } = useDialog()
+  const { itemCount: cartItemCount } = useCart()
+  const { itemCount: wishlistItemCount } = useWishlist()
   const navigate = useNavigate()
   
   const [searchQuery, setSearchQuery] = useState('')
@@ -18,13 +40,89 @@ function Navbar() {
   const [showUserMenu, setShowUserMenu] = useState(false)
   const [categories, setCategories] = useState([])
   const [showCategories, setShowCategories] = useState(false)
+  const [notifications, setNotifications] = useState([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [showNotificationMenu, setShowNotificationMenu] = useState(false)
+  const [cartFlyer, setCartFlyer] = useState(null)
+  const [cartPulse, setCartPulse] = useState(false)
+
+  const getCategoryId = (category) => category?.category_id || category?.id
+  const getCategoryName = (category) => String(category?.category_name || category?.name || '').trim()
+
+  const formatTopNavCategoryLabel = (rawName) => {
+    const name = String(rawName || '').trim()
+    const lower = name.toLowerCase()
+
+    if (lower === 'graphics cards' || lower === 'graphic cards') return 'GPUs'
+    if (lower === 'processors' || lower === 'processor') return 'CPUs'
+    if (lower === 'power supplies' || lower === 'power supply') return 'PSUs'
+    if (lower === 'solid state drives') return 'SSDs'
+    if (lower === 'hard disk drives') return 'HDDs'
+
+    return name
+  }
   
   const searchRef = useRef(null)
   const userMenuRef = useRef(null)
+  const notificationsRef = useRef(null)
+  const cartBtnRef = useRef(null)
+  const clearFlyerTimerRef = useRef(null)
+  const clearPulseTimerRef = useRef(null)
 
   useEffect(() => {
     fetchCategories()
   }, [])
+
+  useEffect(() => {
+    const handleFirstCartAdd = (event) => {
+      const cartRect = cartBtnRef.current?.getBoundingClientRect()
+      if (!cartRect) return
+
+      const sourceRect = event?.detail?.sourceRect
+      const sourceCenterX = sourceRect ? sourceRect.left + (sourceRect.width / 2) : window.innerWidth * 0.5
+      const sourceCenterY = sourceRect ? sourceRect.top + (sourceRect.height / 2) : window.innerHeight * 0.55
+      const cartCenterX = cartRect.left + (cartRect.width / 2)
+      const cartCenterY = cartRect.top + (cartRect.height / 2)
+
+      const deltaX = cartCenterX - sourceCenterX
+      const deltaY = cartCenterY - sourceCenterY
+
+      setCartFlyer({
+        left: sourceCenterX,
+        top: sourceCenterY,
+        deltaX,
+        deltaY,
+        key: Date.now()
+      })
+
+      if (clearFlyerTimerRef.current) clearTimeout(clearFlyerTimerRef.current)
+      if (clearPulseTimerRef.current) clearTimeout(clearPulseTimerRef.current)
+
+      clearFlyerTimerRef.current = setTimeout(() => {
+        setCartFlyer(null)
+        setCartPulse(true)
+        clearPulseTimerRef.current = setTimeout(() => setCartPulse(false), 420)
+      }, 760)
+    }
+
+    window.addEventListener('obsolyx:first-cart-add', handleFirstCartAdd)
+
+    return () => {
+      window.removeEventListener('obsolyx:first-cart-add', handleFirstCartAdd)
+      if (clearFlyerTimerRef.current) clearTimeout(clearFlyerTimerRef.current)
+      if (clearPulseTimerRef.current) clearTimeout(clearPulseTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setNotifications([])
+      setUnreadCount(0)
+      return
+    }
+
+    fetchNotifications()
+  }, [isAuthenticated])
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -34,6 +132,9 @@ function Navbar() {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
         setShowUserMenu(false)
       }
+      if (notificationsRef.current && !notificationsRef.current.contains(event.target)) {
+        setShowNotificationMenu(false)
+      }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
@@ -42,7 +143,30 @@ function Navbar() {
   const fetchCategories = async () => {
     try {
       const response = await api.get('/categories')
-      setCategories(response.data)
+      const rawCategories = Array.isArray(response.data) ? response.data : []
+
+      // Normalize shape across endpoints and remove malformed entries.
+      const normalized = rawCategories
+        .map((category) => {
+          const id = Number(category?.category_id ?? category?.id)
+          const name = String(category?.category_name || category?.name || '').trim()
+          const productCount = Number(category?.product_count || 0)
+
+          if (!Number.isFinite(id) || !name) return null
+
+          return {
+            ...category,
+            category_id: id,
+            category_name: name,
+            product_count: Number.isFinite(productCount) ? productCount : 0
+          }
+        })
+        .filter(Boolean)
+
+      // Deduplicate by category id to avoid unpredictable link reuse.
+      const deduped = Array.from(new Map(normalized.map((category) => [category.category_id, category])).values())
+
+      setCategories(deduped)
     } catch (error) {
       console.error('Error fetching categories:', error)
     }
@@ -74,11 +198,91 @@ function Navbar() {
     }
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const confirmed = await confirmDialog('Are you sure to log out?', {
+      title: 'Confirm Logout',
+      cancelText: 'Cancel',
+      confirmText: 'Logout'
+    })
+    if (!confirmed) return
+
     logout()
     setShowUserMenu(false)
     navigate('/')
   }
+
+  const fetchNotifications = async () => {
+    try {
+      const response = await api.get('/notifications?limit=8')
+      const list = Array.isArray(response.data?.notifications) ? response.data.notifications : []
+      setNotifications(list)
+      setUnreadCount(list.filter((item) => !item.is_read).length)
+    } catch (error) {
+      console.error('Error fetching notifications:', error)
+      setNotifications([])
+      setUnreadCount(0)
+    }
+  }
+
+  const markNotificationAsRead = async (notificationId) => {
+    try {
+      await api.put(`/notifications/${notificationId}/read`)
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.notification_id === notificationId ? { ...item, is_read: true } : item
+        )
+      )
+      setUnreadCount((prev) => Math.max(0, prev - 1))
+    } catch (error) {
+      console.error('Error marking notification as read:', error)
+    }
+  }
+
+  const markAllNotificationsAsRead = async () => {
+    try {
+      await api.put('/notifications/read-all')
+      setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })))
+      setUnreadCount(0)
+    } catch (error) {
+      console.error('Error marking all notifications as read:', error)
+    }
+  }
+
+  const formatNotificationTime = (dateValue) => {
+    if (!dateValue) return ''
+    const date = new Date(dateValue)
+    if (Number.isNaN(date.getTime())) return ''
+    return date.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit'
+    })
+  }
+
+  const getDashboardPath = () => {
+    if (user?.is_delivery_man) return '/delivery-dashboard'
+    if (user?.is_admin) return '/admin'
+    return '/dashboard'
+  }
+
+  const topNavCategories = categories
+    .filter((category) => Number(category?.product_count || 0) > 0)
+    .map((category) => ({
+      id: getCategoryId(category),
+      name: getCategoryName(category),
+      productCount: Number(category?.product_count || 0)
+    }))
+    .filter((category) => category.id && category.name)
+    .sort((a, b) => {
+      const priorityDelta = getCategoryPriority(a.name) - getCategoryPriority(b.name)
+      if (priorityDelta !== 0) return priorityDelta
+
+      const countDelta = b.productCount - a.productCount
+      if (countDelta !== 0) return countDelta
+
+      return a.name.localeCompare(b.name)
+    })
 
   return (
     <header className="header">
@@ -101,8 +305,10 @@ function Navbar() {
                 </svg>
               )}
             </button>
-            <Link to="/contact" className="top-link">Help Center</Link>
-            {isAuthenticated ? (
+            {isAuthenticated && !user?.is_admin && !user?.is_delivery_man ? (
+              <Link to="/contact" className="top-link">Help Center</Link>
+            ) : null}
+            {isAuthenticated && !user?.is_admin && !user?.is_delivery_man ? (
               <Link to="/orders" className="top-link">Track Order</Link>
             ) : null}
           </div>
@@ -136,12 +342,12 @@ function Navbar() {
               <div className="categories-menu">
                 {categories.map(category => (
                   <Link 
-                    key={category.category_id} 
-                    to={`/products?category=${category.category_id}`}
+                    key={getCategoryId(category)} 
+                    to={`/products?category=${getCategoryId(category)}`}
                     className="category-item"
                     onClick={() => setShowCategories(false)}
                   >
-                    <span>{category.category_name}</span>
+                    <span>{getCategoryName(category)}</span>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <polyline points="9 18 15 12 9 6"/>
                     </svg>
@@ -178,7 +384,11 @@ function Navbar() {
                     className="search-result-item"
                     onClick={() => setShowResults(false)}
                   >
-                    <img src={product.image_url || '/placeholder.png'} alt={product.name} />
+                    <img
+                      src={getProductImageUrl(product)}
+                      alt={product.name}
+                      onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
+                    />
                     <div className="result-info">
                       <span className="result-name">{product.name}</span>
                       <span className="result-price">${product.base_price}</span>
@@ -227,7 +437,7 @@ function Navbar() {
                           Admin Dashboard
                         </Link>
                       )}
-                      <Link to={user?.is_admin ? "/admin" : "/dashboard"} onClick={() => setShowUserMenu(false)}>
+                      <Link to={getDashboardPath()} onClick={() => setShowUserMenu(false)}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                           <rect x="3" y="3" width="7" height="7"/>
                           <rect x="14" y="3" width="7" height="7"/>
@@ -243,13 +453,15 @@ function Navbar() {
                         </svg>
                         My Profile
                       </Link>
-                      <Link to="/orders" onClick={() => setShowUserMenu(false)}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-                          <rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
-                        </svg>
-                        My Orders
-                      </Link>
+                      {!user?.is_admin && !user?.is_delivery_man && (
+                        <Link to="/orders" onClick={() => setShowUserMenu(false)}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+                            <rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
+                          </svg>
+                          My Orders
+                        </Link>
+                      )}
                       <button onClick={handleLogout} className="logout-btn">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                           <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -269,34 +481,124 @@ function Navbar() {
               )}
             </div>
 
-            {/* Cart - Hidden for Admin */}
-            {(!user || !user.is_admin) && (
-              <Link to="/cart" className="cart-btn">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="9" cy="21" r="1"/>
-                  <circle cx="20" cy="21" r="1"/>
-                  <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
-                </svg>
-                {cart.itemCount > 0 && (
-                  <span className="cart-badge">{cart.itemCount}</span>
+            {isAuthenticated && (
+              <div className="action-icons">
+                <div className="notifications-container" ref={notificationsRef}>
+                  <button
+                    className="notifications-btn"
+                    onClick={() => {
+                      setShowNotificationMenu((prev) => !prev)
+                      setShowUserMenu(false)
+                    }}
+                    title="Notifications"
+                  >
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                    </svg>
+                    {unreadCount > 0 && <span className="notifications-badge">{unreadCount}</span>}
+                  </button>
+
+                  {showNotificationMenu && (
+                    <div className="notifications-dropdown">
+                      <div className="notifications-header">
+                        <h4>Notifications</h4>
+                        {unreadCount > 0 && (
+                          <button className="mark-all-btn" onClick={markAllNotificationsAsRead}>
+                            Mark all read
+                          </button>
+                        )}
+                      </div>
+
+                      {notifications.length > 0 ? (
+                        <div className="notifications-list">
+                          {notifications.map((item) => (
+                            <button
+                              key={item.notification_id}
+                              className={`notification-item${item.is_read ? '' : ' unread'}`}
+                              onClick={() => {
+                                if (!item.is_read) {
+                                  markNotificationAsRead(item.notification_id)
+                                }
+                                setShowNotificationMenu(false)
+                              }}
+                            >
+                              <div className="notification-title">{item.title || 'Notification'}</div>
+                              <div className="notification-message">{item.message || 'No details available'}</div>
+                              <div className="notification-time">{formatNotificationTime(item.created_at)}</div>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="notifications-empty">No notifications yet.</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Wishlist - Buyer only (between notifications and cart) */}
+                {(user && !user.is_admin && !user.is_delivery_man) && (
+                  <Link to="/wishlist" className="nav-wishlist-btn" title="Wishlist">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>
+                    </svg>
+                    {wishlistItemCount > 0 && (
+                      <span className="nav-wishlist-badge">{wishlistItemCount}</span>
+                    )}
+                  </Link>
                 )}
-              </Link>
+
+                {/* Cart - Buyer only */}
+                {(user && !user.is_admin && !user.is_delivery_man) && (
+                  <Link to="/cart" className={`cart-btn${cartPulse ? ' fly-target' : ''}`} ref={cartBtnRef}>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="9" cy="21" r="1"/>
+                      <circle cx="20" cy="21" r="1"/>
+                      <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
+                    </svg>
+                    {cartItemCount > 0 && (
+                      <span className="cart-badge">{cartItemCount}</span>
+                    )}
+                  </Link>
+                )}
+              </div>
             )}
           </div>
         </div>
       </nav>
 
+      {cartFlyer && (
+        <div
+          key={cartFlyer.key}
+          className="cart-flyer"
+          style={{
+            left: `${cartFlyer.left}px`,
+            top: `${cartFlyer.top}px`,
+            '--fly-x': `${cartFlyer.deltaX}px`,
+            '--fly-y': `${cartFlyer.deltaY}px`
+          }}
+          aria-hidden="true"
+        >
+          <span className="cart-flyer-icon">🛒</span>
+        </div>
+      )}
+
       {/* Navigation Links */}
       <div className="nav-links-bar">
         <div className="nav-links-container">
-          <Link to="/products" className="nav-link">All Products</Link>
-          <Link to="/products?category=1" className="nav-link">CPUs</Link>
-          <Link to="/products?category=2" className="nav-link">Graphics Cards</Link>
-          <Link to="/products?category=3" className="nav-link">Motherboards</Link>
-          <Link to="/products?category=4" className="nav-link">Memory</Link>
-          <Link to="/products?category=5" className="nav-link">Storage</Link>
-          <Link to="/about" className="nav-link">About Us</Link>
-          <Link to="/contact" className="nav-link">Contact</Link>
+          <Link to="/products" className="nav-link utility-link">All Products</Link>
+          {topNavCategories.map((category) => (
+            <Link
+              key={category.id}
+              to={`/products?category=${category.id}`}
+              className="nav-link category-link"
+              title={category.name}
+            >
+              {formatTopNavCategoryLabel(category.name)}
+            </Link>
+          ))}
+          <Link to="/about" className="nav-link utility-link">About Us</Link>
+          <Link to="/contact" className="nav-link utility-link">Contact</Link>
         </div>
       </div>
     </header>

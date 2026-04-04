@@ -1,6 +1,7 @@
 import { useState, useEffect, useContext } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { AuthContext } from '../context/AuthContext'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl } from '../utils/image'
 import api from '../services/api'
 import './Invoice.css'
 
@@ -10,6 +11,21 @@ function Invoice() {
   const navigate = useNavigate()
   const [order, setOrder] = useState(null)
   const [loading, setLoading] = useState(true)
+
+  const normalizeItems = (items) => {
+    if (Array.isArray(items)) {
+      return items.filter(Boolean)
+    }
+    if (typeof items === 'string') {
+      try {
+        const parsed = JSON.parse(items)
+        return Array.isArray(parsed) ? parsed.filter(Boolean) : []
+      } catch {
+        return []
+      }
+    }
+    return []
+  }
 
   useEffect(() => {
     if (!user) {
@@ -22,7 +38,15 @@ function Invoice() {
   const fetchOrder = async () => {
     try {
       const response = await api.get(`/orders/${id}`)
-      setOrder(response.data)
+      const rawOrder = response.data?.order || response.data
+      if (!rawOrder) {
+        setOrder(null)
+        return
+      }
+      setOrder({
+        ...rawOrder,
+        items: normalizeItems(rawOrder.items)
+      })
     } catch (error) {
       console.error('Error fetching order:', error)
     } finally {
@@ -34,11 +58,32 @@ function Invoice() {
     window.print()
   }
 
+  const handleViewOrders = () => {
+    navigate('/orders')
+  }
+
   if (loading) {
     return (
       <div className="invoice-page">
         <div className="container">
-          <div className="loading">Loading invoice...</div>
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '60vh',
+            gap: '16px'
+          }}>
+            <div style={{
+              width: '40px',
+              height: '40px',
+              border: '4px solid #f3f4f6',
+              borderTop: '4px solid #ff6b35',
+              borderRadius: '50%',
+              animation: 'spin 1s linear infinite'
+            }} />
+            <p style={{ color: '#6b7280', fontSize: '16px' }}>Loading invoice...</p>
+          </div>
         </div>
       </div>
     )
@@ -57,18 +102,18 @@ function Invoice() {
     )
   }
 
-  const items = order.items || []
+  const items = Array.isArray(order.items) ? order.items : []
 
   return (
     <div className="invoice-page">
       <div className="container">
         <div className="invoice-actions no-print">
-          <button onClick={handlePrint} className="btn btn-outline">
+          <button onClick={handlePrint} className="btn btn-outline" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             🖨️ Print Invoice
           </button>
-          <Link to="/orders" className="btn btn-primary">
-            View All Orders
-          </Link>
+          <button onClick={handleViewOrders} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            📋 View All Orders
+          </button>
         </div>
 
         <div className="invoice">
@@ -83,7 +128,7 @@ function Invoice() {
             <div className="invoice-meta">
               <h2>INVOICE</h2>
               <p><strong>Order ID:</strong> #{order.order_id}</p>
-              <p><strong>Date:</strong> {new Date(order.created_at).toLocaleDateString()}</p>
+              <p><strong>Date:</strong> {new Date(order.created_at || order.order_date).toLocaleDateString()}</p>
               <p><strong>Status:</strong> <span className={`status-badge ${order.order_status}`}>{order.order_status}</span></p>
             </div>
           </div>
@@ -128,9 +173,10 @@ function Invoice() {
                     <td>{item.name}</td>
                     <td>
                       <img 
-                        src={item.image_url || 'https://via.placeholder.com/50x50?text=Product'} 
+                        src={getProductImageUrl(item)}
                         alt={item.name}
                         className="invoice-item-image"
+                        onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
                       />
                     </td>
                     <td>${parseFloat(item.unit_price || 0).toFixed(2)}</td>
@@ -150,7 +196,7 @@ function Invoice() {
             </div>
             <div className="summary-row">
               <span>Shipping:</span>
-              <span>{parseFloat(order.shipping_cost || 0) === 0 ? 'FREE' : `$${parseFloat(order.shipping_cost).toFixed(2)}`}</span>
+              <span>${parseFloat(order.shipping_cost || 0).toFixed(2)}</span>
             </div>
             <div className="summary-row">
               <span>Tax:</span>

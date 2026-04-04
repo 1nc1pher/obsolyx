@@ -3,10 +3,8 @@ import './About.css'
 
 function About() {
   const teamMembers = [
-    { name: 'John Smith', role: 'CEO & Founder', image: '👨‍💼' },
-    { name: 'Sarah Johnson', role: 'CTO', image: '👩‍💻' },
-    { name: 'Mike Chen', role: 'Head of Sales', image: '👨‍💼' },
-    { name: 'Emily Davis', role: 'Customer Support Lead', image: '👩‍💼' }
+    { name: 'Arafat Inan', role: 'CEO', image: '👨‍💼' },
+    { name: 'Dibya Kundu', role: 'CTO', image: '👩‍💻' }
   ]
 
   const stats = [

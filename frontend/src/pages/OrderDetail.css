@@ -157,6 +157,36 @@
   border-bottom: 1px solid var(--border-color);
 }
 
+.delivery-confirmed-panel {
+  border: 1px solid color-mix(in srgb, var(--success-color) 55%, var(--border-color) 45%);
+  background: color-mix(in srgb, var(--success-color) 16%, var(--card-bg) 84%);
+}
+
+.delivery-confirmed-panel h2 {
+  color: color-mix(in srgb, var(--success-color) 78%, var(--text-primary) 22%);
+  border-bottom-color: color-mix(in srgb, var(--success-color) 42%, var(--border-color) 58%);
+}
+
+.delivery-confirmed-panel p {
+  color: color-mix(in srgb, var(--text-primary) 88%, var(--success-color) 12%);
+  font-weight: 500;
+}
+
+.delivery-handover-panel {
+  border: 1px solid color-mix(in srgb, #f59e0b 50%, var(--border-color) 50%);
+  background: color-mix(in srgb, #f59e0b 14%, var(--card-bg) 86%);
+}
+
+.delivery-handover-panel h2 {
+  color: color-mix(in srgb, #d97706 68%, var(--text-primary) 32%);
+  border-bottom-color: color-mix(in srgb, #f59e0b 38%, var(--border-color) 62%);
+}
+
+.delivery-handover-panel p {
+  color: color-mix(in srgb, var(--text-primary) 92%, #92400e 8%);
+  font-weight: 500;
+}
+
 /* Order Items */
 .order-items-list {
   display: flex;
@@ -215,6 +245,35 @@
 .order-item .item-qty {
   font-size: 14px;
   color: var(--text-secondary);
+}
+
+.return-qty-row {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.return-qty-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.return-qty-input {
+  width: 82px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  padding: 6px 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.return-qty-input:focus {
+  outline: none;
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 28%, transparent);
 }
 
 .order-item .item-pricing {
@@ -343,6 +402,35 @@
 .btn-cancel:hover {
   background: #ef4444;
   color: white;
+}
+
+.return-message-input {
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  resize: vertical;
+  min-height: 78px;
+}
+
+.return-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.return-history-item {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--bg-secondary);
+}
+
+.return-history-item p {
+  margin: 0 0 6px;
+  color: var(--text-secondary);
 }
 
 /* Loading & Not Found */

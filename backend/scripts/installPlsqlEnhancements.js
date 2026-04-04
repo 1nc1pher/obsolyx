@@ -16,7 +16,7 @@ async function installEnhancements() {
     await pool.query(sql)
     
     console.log('\n✅ All PL/SQL enhancements installed successfully!')
-    console.log('   ✓ Functions: calculate_discounted_price, get_stock_status, calculate_order_totals, validate_coupon')
+    console.log('   ✓ Functions: calculate_discounted_price, get_stock_status, calculate_order_totals')
     console.log('   ✓ Procedures: process_order, update_order_status, generate_sales_report')
     console.log('   ✓ Triggers: product timestamps, stock validation, order automation')
     console.log('   ✓ Views: product catalog, order summary, top products, customer stats')

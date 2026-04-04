@@ -1,132 +1,389 @@
-import { useState, useEffect, useContext } from 'react'
-import { useParams, Link, useNavigate } from 'react-router-dom'
+import { useState, useEffect, useContext, useRef } from 'react'
+import { useParams, Link, useNavigate, useLocation } from 'react-router-dom'
 import { CartContext } from '../context/CartContext'
 import { AuthContext } from '../context/AuthContext'
-import api from '../services/api'
+import { useWishlist } from '../context/WishlistContext'
+import { useDialog } from '../context/DialogContext'
+import { FALLBACK_PRODUCT_IMAGE, resolveImageUrl } from '../utils/image'
+import api, { reviewService } from '../services/api'
 import './ProductDetail.css'
 
 function ProductDetail() {
   const { id } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
   const { addToCart } = useContext(CartContext)
   const { user } = useContext(AuthContext)
-  
+  const { isInWishlist, toggleItem } = useWishlist()
+  const { confirmDialog } = useDialog()
+
   const [product, setProduct] = useState(null)
-  const [reviews, setReviews] = useState([])
-  const [specifications, setSpecifications] = useState([])
+  const [reviewData, setReviewData] = useState({ reviews: [], stats: null, pagination: null })
   const [loading, setLoading] = useState(true)
   const [quantity, setQuantity] = useState(1)
   const [activeTab, setActiveTab] = useState('description')
-  const [reviewForm, setReviewForm] = useState({ rating: 5, comment: '' })
-  const [submitting, setSubmitting] = useState(false)
 
-  // Get category-specific placeholder image
-  const getPlaceholderImage = () => {
-    const category = (product?.category_name || product?.name || '').toLowerCase()
-    
-    // Use Unsplash API for real product images
-    if (category.includes('processor') || category.includes('cpu') || product?.name?.includes('Ryzen') || product?.name?.includes('Intel') || product?.name?.includes('Core')) {
-      return 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=500&h=500&fit=crop'
+  const searchParams = new URLSearchParams(location.search)
+  const reviewOnlyMode = searchParams.get('mode') === 'review'
+  const requestedTab = searchParams.get('tab')
+
+  // Image gallery state
+  const [selectedImage, setSelectedImage] = useState(0)
+  const [zoomedImage, setZoomedImage] = useState(null)
+
+  // Review form state
+  const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', comment: '' })
+  const selectedRatingRef = useRef(5)
+  const [reviewImages, setReviewImages] = useState([])
+  const [imagePreviews, setImagePreviews] = useState([])
+  const [submitting, setSubmitting] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [reviewSort, setReviewSort] = useState('newest')
+  const [reviewRatingFilter, setReviewRatingFilter] = useState(null)
+  const [reviewVerifiedFilter, setReviewVerifiedFilter] = useState(false)
+  const [reviewPage, setReviewPage] = useState(1)
+  const [canReview, setCanReview] = useState(false)
+  const [hasReviewed, setHasReviewed] = useState(false)
+  const [userReviewRecord, setUserReviewRecord] = useState(null)
+
+  // Editing state
+  const [editingReview, setEditingReview] = useState(null)
+
+  // Lightbox for review images
+  const [lightboxImg, setLightboxImg] = useState(null)
+
+  // Added to cart feedback
+  const [addedToCart, setAddedToCart] = useState(false)
+  const [wishlistSubmitting, setWishlistSubmitting] = useState(false)
+
+  // Get stock status information
+  const getStockStatus = () => {
+    const stock = product?.stock_quantity || 0
+
+    if (stock === 0) {
+      return {
+        status: 'out-of-stock',
+        label: 'Out of Stock',
+        message: 'Soon Available',
+        percentage: 0,
+        color: '#6b7280'
+      }
+    } else if (stock <= 5) {
+      return {
+        status: 'low-stock',
+        label: `Only ${stock} Left!`,
+        message: 'Stock Running Low',
+        percentage: (stock / 5) * 100,
+        color: '#ef4444'
+      }
+    } else if (stock <= 20) {
+      return {
+        status: 'medium-stock',
+        label: 'In Stock',
+        message: `${stock} Units Available`,
+        percentage: 66,
+        color: '#f59e0b'
+      }
+    } else {
+      return {
+        status: 'high-stock',
+        label: 'In Stock',
+        message: 'High Availability',
+        percentage: 100,
+        color: '#22c55e'
+      }
     }
-    if (category.includes('graphic') || category.includes('gpu') || product?.name?.includes('RTX') || product?.name?.includes('GeForce')) {
-      return 'https://images.unsplash.com/photo-1587202372775-e229f172b9d7?w=500&h=500&fit=crop'
-    }
-    if (category.includes('memory') || category.includes('ram') || product?.name?.includes('DDR') || product?.name?.includes('Vengeance')) {
-      return 'https://images.unsplash.com/photo-1562976540-1502c2145186?w=500&h=500&fit=crop'
-    }
-    if (category.includes('storage') || category.includes('ssd') || product?.name?.includes('SSD') || product?.name?.includes('Samsung')) {
-      return 'https://images.unsplash.com/photo-1597872200969-2b65d56bd16b?w=500&h=500&fit=crop'
-    }
-    if (category.includes('motherboard')) {
-      return 'https://images.unsplash.com/photo-1518770660439-4636190af475?w=500&h=500&fit=crop'
-    }
-    if (category.includes('power') || category.includes('psu')) {
-      return 'https://images.unsplash.com/photo-1587202372616-b43abea06c2a?w=500&h=500&fit=crop'
-    }
-    if (category.includes('case') || category.includes('chassis')) {
-      return 'https://images.unsplash.com/photo-1587831990711-23ca6441447b?w=500&h=500&fit=crop'
-    }
-    if (category.includes('cool') || category.includes('fan')) {
-      return 'https://images.unsplash.com/photo-1587202372634-32705e3bf49c?w=500&h=500&fit=crop'
-    }
-    // Default PC parts image
-    return 'https://images.unsplash.com/photo-1591488320449-011701bb6704?w=500&h=500&fit=crop'
   }
 
   useEffect(() => {
     fetchProductDetails()
-  }, [id])
+    setSelectedImage(0)
+    setQuantity(1)
+    setActiveTab(requestedTab === 'reviews' ? 'reviews' : 'description')
+    if (reviewOnlyMode) {
+      setReviewSort('newest')
+      setReviewRatingFilter(null)
+      setReviewVerifiedFilter(false)
+      setReviewPage(1)
+    }
+  }, [id, requestedTab])
+
+  useEffect(() => {
+    if (product) fetchReviews()
+  }, [reviewSort, reviewRatingFilter, reviewVerifiedFilter, reviewPage])
+
+  const refreshUserReviewState = async () => {
+    if (!user) {
+      setHasReviewed(false)
+      setUserReviewRecord(null)
+      return
+    }
+
+    try {
+      const myReviewsRes = await reviewService.getMyReviews()
+      const myReviews = myReviewsRes.data || []
+      const own = myReviews.find(r => String(r.product_id) === String(id)) || null
+      setUserReviewRecord(own)
+      setHasReviewed(!!own)
+
+      if (reviewOnlyMode) {
+        const rating = Number(own?.rating || 5)
+        selectedRatingRef.current = rating
+        setReviewForm({ rating, title: own?.title || '', comment: own?.comment || '' })
+        setEditingReview(own)
+      }
+    } catch {
+      setHasReviewed(false)
+      setUserReviewRecord(null)
+    }
+  }
 
   const fetchProductDetails = async () => {
     setLoading(true)
     try {
-      const [productRes, reviewsRes, specsRes] = await Promise.all([
-        api.get(`/products/${id}`),
-        api.get(`/reviews/product/${id}`).catch(() => ({ data: [] })),
-        api.get(`/specifications/product/${id}`).catch(() => ({ data: [] }))
-      ])
-      
+      const productRes = await api.get(`/products/${id}`)
       setProduct(productRes.data)
-      setReviews(reviewsRes.data || [])
-      setSpecifications(specsRes.data || [])
+      await fetchReviews()
+      if (user) {
+        try {
+          const eligibleRes = await reviewService.getEligible()
+          const eligible = eligibleRes.data || []
+          const found = eligible.find(e => String(e.product_id) === String(id))
+          setCanReview(!!found)
+        } catch { setCanReview(false) }
+
+        await refreshUserReviewState()
+      }
     } catch (error) {
       console.error('Error fetching product:', error)
-      console.error('Error details:', error.response?.data)
       setProduct(null)
     } finally {
       setLoading(false)
     }
   }
 
-  const handleAddToCart = () => {
-    if (product) {
-      addToCart(product, quantity)
+  const fetchReviews = async () => {
+    try {
+      const params = { page: reviewPage, limit: 10, sort: reviewSort }
+      if (reviewRatingFilter) params.rating = reviewRatingFilter
+      if (reviewVerifiedFilter) params.verified = 'true'
+      const res = await reviewService.getProductReviews(id, params)
+      setReviewData(res.data)
+    } catch {
+      setReviewData({ reviews: [], stats: null, pagination: null })
     }
   }
 
-  const handleBuyNow = () => {
+  const handleAddToCart = (e) => {
     if (product) {
-      addToCart(product, quantity)
+      const sourceRect = e?.currentTarget?.getBoundingClientRect?.()
+      addToCart(product, quantity, { sourceRect })
+      setAddedToCart(true)
+      setTimeout(() => setAddedToCart(false), 2000)
+    }
+  }
+
+  const handleBuyNow = async (e) => {
+    if (product) {
+      const sourceRect = e?.currentTarget?.getBoundingClientRect?.()
+      const result = await addToCart(product, quantity, { sourceRect })
+      if (result?.firstAddAnimated) {
+        await new Promise((resolve) => setTimeout(resolve, 380))
+      }
       navigate('/checkout')
     }
   }
 
   const handleQuantityChange = (action) => {
-    if (action === 'increase') {
-      setQuantity(prev => Math.min(prev + 1, product?.stock_quantity || 10))
-    } else if (action === 'decrease') {
-      setQuantity(prev => Math.max(prev - 1, 1))
-    }
+    if (action === 'increase') setQuantity(prev => Math.min(prev + 1, product?.stock_quantity || 10))
+    else if (action === 'decrease') setQuantity(prev => Math.max(prev - 1, 1))
   }
 
-  const handleReviewSubmit = async (e) => {
-    e.preventDefault()
+  const handleQuantityInput = (e) => {
+    const val = parseInt(e.target.value)
+    if (!isNaN(val) && val >= 1 && val <= (product?.stock_quantity || 10)) setQuantity(val)
+  }
+
+  const handleToggleWishlist = async () => {
     if (!user) {
       navigate('/login')
       return
     }
-    
+
+    try {
+      setWishlistSubmitting(true)
+      await toggleItem(product.product_id)
+    } catch (error) {
+      alert(error.response?.data?.message || 'Failed to update wishlist')
+    } finally {
+      setWishlistSubmitting(false)
+    }
+  }
+
+  // ── Review image handling ───────────────────────────────────
+  const handleImageSelect = (e) => {
+    const files = Array.from(e.target.files).slice(0, 5 - reviewImages.length)
+    if (files.length === 0) return
+    setReviewImages(prev => [...prev, ...files])
+    files.forEach(file => {
+      const reader = new FileReader()
+      reader.onloadend = () => setImagePreviews(prev => [...prev, reader.result])
+      reader.readAsDataURL(file)
+    })
+  }
+
+  const removeImagePreview = (index) => {
+    setReviewImages(prev => prev.filter((_, i) => i !== index))
+    setImagePreviews(prev => prev.filter((_, i) => i !== index))
+  }
+
+  // ── Submit review ───────────────────────────────────────────
+  const handleReviewSubmit = async (e) => {
+    e.preventDefault()
+    if (!user) return navigate('/login')
+    setReviewError('')
     setSubmitting(true)
     try {
-      await api.post(`/reviews/product/${id}`, {
-        rating: reviewForm.rating,
-        comment: reviewForm.comment
-      })
-      setReviewForm({ rating: 5, comment: '' })
-      fetchProductDetails()
+      const ratingToSubmit = Math.max(1, Math.min(5, Number(selectedRatingRef.current || reviewForm.rating || 5)))
+      const formData = new FormData()
+      formData.append('product_id', id)
+      formData.append('rating', String(ratingToSubmit))
+      if (reviewForm.title) formData.append('title', reviewForm.title)
+      if (reviewForm.comment) formData.append('comment', reviewForm.comment)
+      reviewImages.forEach(file => formData.append('images', file))
+
+      let reviewIdForUpdate = editingReview?.review_id || userReviewRecord?.review_id
+
+      // Safety: re-check my reviews before create to avoid false "already reviewed" conflicts.
+      if (!reviewIdForUpdate && user) {
+        try {
+          const myReviewsRes = await reviewService.getMyReviews()
+          const myReviews = myReviewsRes.data || []
+          const own = myReviews.find(r => String(r.product_id) === String(id))
+          if (own?.review_id) {
+            reviewIdForUpdate = own.review_id
+            setUserReviewRecord(own)
+            setEditingReview(own)
+            setHasReviewed(true)
+          }
+        } catch {
+          // Ignore lookup failures and continue with create path.
+        }
+      }
+
+      if (reviewIdForUpdate) {
+        await reviewService.updateReview(reviewIdForUpdate, formData)
+      } else {
+        try {
+          await reviewService.createReview(formData)
+        } catch (error) {
+          // If create conflicts, convert it to update so last submission is always saved.
+          if (error?.response?.status === 409 && user) {
+            const myReviewsRes = await reviewService.getMyReviews()
+            const myReviews = myReviewsRes.data || []
+            const own = myReviews.find(r => String(r.product_id) === String(id))
+            if (own?.review_id) {
+              setUserReviewRecord(own)
+              setEditingReview(own)
+              setHasReviewed(true)
+              await reviewService.updateReview(own.review_id, formData)
+            } else {
+              throw error
+            }
+          } else {
+            throw error
+          }
+        }
+      }
+
+      if (!reviewOnlyMode) {
+        selectedRatingRef.current = 5
+        setReviewForm({ rating: 5, title: '', comment: '' })
+      }
+      setReviewImages([])
+      setImagePreviews([])
+      await fetchReviews()
+      await refreshUserReviewState()
+
+      if (!reviewOnlyMode) {
+        setCanReview(false)
+      }
     } catch (error) {
-      console.error('Error submitting review:', error)
+      setReviewError(error.response?.data?.message || 'Failed to submit review')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const renderStars = (rating) => {
-    return [...Array(5)].map((_, i) => (
-      <span key={i} className={`star ${i < rating ? 'filled' : ''}`}>★</span>
-    ))
+  const startEditing = (review) => {
+    selectedRatingRef.current = Number(review.rating || 5)
+    setEditingReview(review)
+    setReviewForm({ rating: Number(review.rating || 5), title: review.title || '', comment: review.comment || '' })
+    setReviewImages([])
+    setImagePreviews([])
+    setActiveTab('reviews')
+    window.scrollTo({ top: document.querySelector('.product-tabs')?.offsetTop - 20, behavior: 'smooth' })
   }
 
+  const cancelEditing = () => {
+    setEditingReview(null)
+    selectedRatingRef.current = 5
+    setReviewForm({ rating: 5, title: '', comment: '' })
+    setReviewImages([])
+    setImagePreviews([])
+  }
+
+  const handleDeleteReview = async (reviewId) => {
+    if (!(await confirmDialog('Delete this review?'))) return
+    try {
+      await reviewService.deleteReview(reviewId)
+      await fetchReviews()
+      await refreshUserReviewState()
+      setCanReview(true)
+      setHasReviewed(false)
+    } catch (error) {
+      console.error('Delete failed:', error)
+    }
+  }
+
+  const setSelectedRating = (star) => {
+    const value = Math.max(1, Math.min(5, Number(star || 5)))
+    selectedRatingRef.current = value
+    setReviewForm(prev => ({ ...prev, rating: value }))
+  }
+
+  const renderStars = (rating) =>
+    [...Array(5)].map((_, i) => <span key={i} className={`star ${i < rating ? 'filled' : ''}`}>★</span>)
+
+  // Build images array for gallery
+  const productImages = (() => {
+    const imgs = []
+    if (product?.images && Array.isArray(product.images) && product.images.length > 0) {
+      product.images.forEach(img => {
+        const url = resolveImageUrl(img.image_url)
+        if (url) imgs.push(url)
+      })
+    }
+    if (product?.image_url && imgs.length === 0) {
+      const url = resolveImageUrl(product.image_url)
+      if (url) imgs.push(url)
+    }
+    if (imgs.length === 0) imgs.push(FALLBACK_PRODUCT_IMAGE)
+    return imgs
+  })()
+
+  // Specifications from JSONB
+  const specifications = product?.specifications || {}
+  const specsArray = Object.entries(specifications).map(([key, value]) => ({
+    spec_name: key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+    spec_value: value
+  }))
+
+  const { reviews, stats, pagination } = reviewData
+  const currentUserId = Number(user?.user_id || user?.id || 0)
+  const currentUserReview = (reviews || []).find(r => Number(r.user_id) === currentUserId)
+
+  // ── Loading state ───────────────────────────────────────────
   if (loading) {
     return (
       <div className="product-detail-page">
@@ -137,6 +394,8 @@ function ProductDetail() {
               <div className="skeleton-line large"></div>
               <div className="skeleton-line medium"></div>
               <div className="skeleton-line small"></div>
+              <div className="skeleton-line medium"></div>
+              <div className="skeleton-line small"></div>
             </div>
           </div>
         </div>
@@ -144,6 +403,7 @@ function ProductDetail() {
     )
   }
 
+  // ── Not found state ─────────────────────────────────────────
   if (!product) {
     return (
       <div className="product-detail-page">
@@ -157,6 +417,12 @@ function ProductDetail() {
       </div>
     )
   }
+
+  const finalPrice = product.final_price || product.base_price
+  const savingsAmount = product.savings_amount || (product.discount_percentage > 0 ? (product.base_price * product.discount_percentage / 100).toFixed(2) : 0)
+  const averageRatingRaw = Number(stats?.avg_rating || product.avg_rating || 0)
+  const averageRatingCeil = Math.ceil(averageRatingRaw)
+  const wishlisted = isInWishlist(product.product_id)
 
   return (
     <div className="product-detail-page">
@@ -176,96 +442,153 @@ function ProductDetail() {
           <span className="current">{product.name}</span>
         </nav>
 
-        {/* Product Main Section */}
-        <div className="product-main">
-          {/* Product Gallery */}
+        {/* ═══ Product Main Section ═══ */}
+        {!reviewOnlyMode && <div className="product-main">
+          {/* Image Gallery */}
           <div className="product-gallery">
             <div className="main-image">
-              <img 
-                src={product.image_url || getPlaceholderImage()} 
+              <img
+                src={productImages[selectedImage]}
                 alt={product.name}
-                onError={(e) => {
-                  e.target.src = getPlaceholderImage()
-                }}
+                onClick={() => setZoomedImage(productImages[selectedImage])}
+                onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
               />
               {product.stock_quantity <= 5 && product.stock_quantity > 0 && (
                 <span className="low-stock-badge">Only {product.stock_quantity} left!</span>
               )}
+              {product.discount_percentage > 0 && (
+                <span className="sale-badge">-{Math.round(product.discount_percentage)}%</span>
+              )}
+              {productImages.length > 1 && (
+                <>
+                  <button className="gallery-nav gallery-prev" onClick={() => setSelectedImage(i => (i - 1 + productImages.length) % productImages.length)}>‹</button>
+                  <button className="gallery-nav gallery-next" onClick={() => setSelectedImage(i => (i + 1) % productImages.length)}>›</button>
+                </>
+              )}
             </div>
+            {productImages.length > 1 && (
+              <div className="image-thumbnails">
+                {productImages.map((img, idx) => (
+                  <button
+                    key={idx}
+                    className={`thumbnail${idx === selectedImage ? ' active' : ''}`}
+                    onClick={() => setSelectedImage(idx)}
+                  >
+                    <img src={img} alt={`${product.name} ${idx + 1}`} onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }} />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Product Info */}
           <div className="product-info">
-            <div className="product-brand">{product.brand}</div>
+            {product.brand && <div className="product-brand">{product.brand}</div>}
             <h1 className="product-title">{product.name}</h1>
-            
-            <div className="product-rating">
-              <div className="stars">{renderStars(Math.round(product.avg_rating || 0))}</div>
+
+            <div className="product-rating" onClick={() => { setActiveTab('reviews'); document.querySelector('.product-tabs')?.scrollIntoView({ behavior: 'smooth' }) }} style={{ cursor: 'pointer' }}>
+              <div className="stars">{renderStars(averageRatingCeil)}</div>
               <span className="rating-text">
-                {product.avg_rating?.toFixed(1) || '0.0'} ({reviews.length} reviews)
+                {averageRatingCeil.toFixed(1)} ({stats?.total_reviews || reviews.length} reviews)
               </span>
             </div>
 
             <div className="product-price-section">
-              <span className="current-price">${product.base_price}</span>
-              {product.original_price && (
-                <span className="original-price">${product.original_price}</span>
-              )}
-              {product.discount && (
-                <span className="discount-badge">-{product.discount}%</span>
-              )}
-            </div>
-
-            <div className="product-availability">
-              {product.stock_quantity > 0 ? (
-                <span className="in-stock">✓ In Stock</span>
-              ) : (
-                <span className="out-of-stock">✗ Out of Stock</span>
+              <span className="current-price">${Number(finalPrice).toFixed(2)}</span>
+              {product.discount_percentage > 0 && (
+                <>
+                  <span className="original-price">${Number(product.base_price).toFixed(2)}</span>
+                  <span className="discount-badge">-{Math.round(product.discount_percentage)}% OFF</span>
+                  <span className="savings-text">You save ${Number(savingsAmount).toFixed(2)}</span>
+                </>
               )}
             </div>
 
-            <p className="product-short-desc">{product.description}</p>
+            {/* Stock Status Section */}
+            <div className="product-stock-status">
+              <div className="stock-status-header-detail">
+                <div className="stock-status-info">
+                  <span className={`stock-status-label-detail ${getStockStatus().status}`}>
+                    {getStockStatus().label}
+                  </span>
+                  <span className="stock-status-message-detail">{getStockStatus().message}</span>
+                </div>
+                {product.stock_quantity > 0 && (
+                  <span className="stock-count-detail">{product.stock_quantity} units</span>
+                )}
+              </div>
+              <div className="stock-status-bar-detail">
+                <div
+                  className={`stock-status-fill-detail ${getStockStatus().status}`}
+                  style={{
+                    width: `${getStockStatus().percentage}%`,
+                    backgroundColor: getStockStatus().color
+                  }}
+                />
+              </div>
+            </div>
 
-            {/* Quantity Selector - Hidden for Admin */}
-            {!user?.is_admin && (
+            {product.description && <p className="product-short-desc">{product.description}</p>}
+
+            {/* Quick Specs Preview */}
+            {specsArray.length > 0 && (
+              <div className="quick-specs">
+                {specsArray.slice(0, 4).map((spec, i) => (
+                  <div key={i} className="quick-spec-item">
+                    <span className="quick-spec-label">{spec.spec_name}</span>
+                    <span className="quick-spec-value">{String(spec.spec_value)}</span>
+                  </div>
+                ))}
+                {specsArray.length > 4 && (
+                  <button className="view-all-specs-link" onClick={() => { setActiveTab('specifications'); document.querySelector('.product-tabs')?.scrollIntoView({ behavior: 'smooth' }) }}>
+                    View all {specsArray.length} specifications →
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Quantity + Actions */}
+            {product.stock_quantity > 0 && user && !user?.is_admin && !user?.is_delivery_man && (
               <div className="quantity-section">
                 <label>Quantity:</label>
                 <div className="quantity-selector">
                   <button onClick={() => handleQuantityChange('decrease')} disabled={quantity <= 1}>−</button>
-                  <input type="number" value={quantity} readOnly />
+                  <input type="number" value={quantity} onChange={handleQuantityInput} min={1} max={product.stock_quantity || 10} />
                   <button onClick={() => handleQuantityChange('increase')} disabled={quantity >= (product.stock_quantity || 10)}>+</button>
                 </div>
               </div>
             )}
 
-            {/* Action Buttons */}
             <div className="product-actions">
               {user?.is_admin ? (
-                <button 
-                  className="btn btn-primary"
-                  onClick={() => navigate(`/admin?edit=${product.product_id}`)}
-                  style={{ width: '100%' }}
-                >
+                <button className="btn btn-primary" onClick={() => navigate(`/admin?edit=${product.product_id}`)} style={{ width: '100%' }}>
                   <span className="icon">✏️</span> Edit Product Details
+                </button>
+              ) : !user ? (
+                <div className="login-required-note">Login first if you want to buy.</div>
+              ) : user?.is_delivery_man ? (
+                <button className="btn btn-secondary" disabled style={{ width: '100%' }}>
+                  Delivery accounts cannot purchase products
+                </button>
+              ) : product.stock_quantity <= 0 ? (
+                <button className="btn btn-secondary btn-out-of-stock" disabled style={{ width: '100%' }}>
+                  <span className="icon">✗</span> Out of Stock
                 </button>
               ) : (
                 <>
-                  <button 
-                    className="btn btn-primary btn-buy-now"
-                    onClick={handleBuyNow}
-                    disabled={product.stock_quantity <= 0}
-                  >
+                  <button className="btn btn-primary btn-buy-now" onClick={handleBuyNow}>
                     Buy Now
                   </button>
-                  <button 
-                    className="btn btn-outline btn-add-cart"
-                    onClick={handleAddToCart}
-                    disabled={product.stock_quantity <= 0}
-                  >
-                    <span className="icon">🛒</span> Add to Cart
+                  <button className={`btn btn-outline btn-add-cart${addedToCart ? ' added' : ''}`} onClick={handleAddToCart}>
+                    <span className="icon">{addedToCart ? '✓' : '🛒'}</span> {addedToCart ? 'Added!' : 'Add to Cart'}
                   </button>
-                  <button className="btn btn-icon btn-wishlist">
-                    <span className="icon">♡</span>
+                  <button
+                    className={`btn btn-wishlist${wishlisted ? ' wishlisted' : ''}`}
+                    onClick={handleToggleWishlist}
+                    disabled={wishlistSubmitting}
+                    title={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+                  >
+                    <span className="icon">{wishlisted ? '✓' : '🔖'}</span>
                   </button>
                 </>
               )}
@@ -279,62 +602,50 @@ function ProductDetail() {
               </div>
               <div className="meta-item">
                 <span className="label">Category:</span>
-                <Link to={`/products?category=${product.category_id}`} className="value link">
-                  {product.category_name || 'Uncategorized'}
-                </Link>
+                <Link to={`/products?category=${product.category_id}`} className="value link">{product.category_name || 'Uncategorized'}</Link>
               </div>
-              <div className="meta-item">
-                <span className="label">Brand:</span>
-                <span className="value">{product.brand}</span>
-              </div>
+              {product.brand && (
+                <div className="meta-item">
+                  <span className="label">Brand:</span>
+                  <Link to={`/products?brand=${product.brand}`} className="value link">{product.brand}</Link>
+                </div>
+              )}
+              {product.shipping_estimate && (
+                <div className="meta-item">
+                  <span className="label">Shipping:</span>
+                  <span className="value">{product.shipping_estimate}</span>
+                </div>
+              )}
             </div>
 
-            {/* Guarantees */}
             <div className="product-guarantees">
-              <div className="guarantee-item">
-                <span className="icon">🚚</span>
-                <span>Free Shipping</span>
-              </div>
-              <div className="guarantee-item">
-                <span className="icon">🔄</span>
-                <span>30-Day Returns</span>
-              </div>
-              <div className="guarantee-item">
-                <span className="icon">🛡️</span>
-                <span>2 Year Warranty</span>
-              </div>
+              <div className="guarantee-item"><span className="icon">🚚</span><span>Free Shipping</span></div>
+              <div className="guarantee-item"><span className="icon">🔄</span><span>30-Day Returns</span></div>
+              <div className="guarantee-item"><span className="icon">🛡️</span><span>2 Year Warranty</span></div>
             </div>
           </div>
-        </div>
+        </div>}
 
-        {/* Product Tabs */}
+        {/* ═══ Product Tabs ═══ */}
         <div className="product-tabs">
           <div className="tabs-header">
-            <button 
-              className={`tab-btn ${activeTab === 'description' ? 'active' : ''}`}
-              onClick={() => setActiveTab('description')}
-            >
+            <button className={`tab-btn${activeTab === 'description' ? ' active' : ''}`} onClick={() => setActiveTab('description')}>
               Description
             </button>
-            <button 
-              className={`tab-btn ${activeTab === 'specifications' ? 'active' : ''}`}
-              onClick={() => setActiveTab('specifications')}
-            >
-              Specifications
+            <button className={`tab-btn${activeTab === 'specifications' ? ' active' : ''}`} onClick={() => setActiveTab('specifications')}>
+              Specifications {specsArray.length > 0 && `(${specsArray.length})`}
             </button>
-            <button 
-              className={`tab-btn ${activeTab === 'reviews' ? 'active' : ''}`}
-              onClick={() => setActiveTab('reviews')}
-            >
-              Reviews ({reviews.length})
+            <button className={`tab-btn${activeTab === 'reviews' ? ' active' : ''}`} onClick={() => setActiveTab('reviews')}>
+              Reviews ({stats?.total_reviews || reviews.length || 0})
             </button>
           </div>
 
           <div className="tabs-content">
+            {/* ── Description Tab ─────────────────────── */}
             {activeTab === 'description' && (
               <div className="tab-pane description-pane">
                 <h3>Product Description</h3>
-                <p>{product.description}</p>
+                <p>{product.description || 'No description available.'}</p>
                 <div className="features-list">
                   <h4>Key Features:</h4>
                   <ul>
@@ -348,16 +659,17 @@ function ProductDetail() {
               </div>
             )}
 
+            {/* ── Specifications Tab ─────────────────── */}
             {activeTab === 'specifications' && (
               <div className="tab-pane specifications-pane">
                 <h3>Technical Specifications</h3>
-                {specifications.length > 0 ? (
+                {specsArray.length > 0 ? (
                   <table className="specs-table">
                     <tbody>
-                      {specifications.map((spec, index) => (
+                      {specsArray.map((spec, index) => (
                         <tr key={index}>
                           <th>{spec.spec_name}</th>
-                          <td>{spec.value} {spec.unit}</td>
+                          <td>{String(spec.spec_value)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -368,90 +680,212 @@ function ProductDetail() {
               </div>
             )}
 
+            {/* ── Reviews Tab ────────────────────────── */}
             {activeTab === 'reviews' && (
               <div className="tab-pane reviews-pane">
-                <div className="reviews-header">
-                  <h3>Customer Reviews</h3>
-                  <div className="overall-rating">
-                    <div className="rating-number">{product.avg_rating?.toFixed(1) || '0.0'}</div>
-                    <div className="rating-stars">{renderStars(Math.round(product.avg_rating || 0))}</div>
-                    <div className="rating-count">{reviews.length} reviews</div>
+                {/* Rating Summary */}
+                {!reviewOnlyMode && <div className="reviews-summary">
+                  <div className="rating-big">
+                    <span className="rating-number">{averageRatingCeil.toFixed(1)}</span>
+                    <div className="rating-stars">{renderStars(averageRatingCeil)}</div>
+                    <span className="rating-count">{stats?.total_reviews || 0} reviews</span>
+                    {stats?.verified_count > 0 && <span className="verified-badge-summary">✓ {stats.verified_count} verified</span>}
                   </div>
-                </div>
+                  <div className="rating-distribution">
+                    {[5, 4, 3, 2, 1].map(star => {
+                      const count = stats?.distribution?.[star] || 0
+                      const pct = stats?.total_reviews > 0 ? (count / stats.total_reviews * 100) : 0
+                      return (
+                        <button
+                          key={star}
+                          className={`dist-row${reviewRatingFilter === star ? ' active-filter' : ''}`}
+                          onClick={() => {
+                            setReviewRatingFilter(prev => prev === star ? null : star)
+                            setReviewPage(1)
+                          }}
+                          title={`Filter by ${star} star reviews`}
+                        >
+                          <span className="dist-label">{star} ★</span>
+                          <div className="dist-bar-bg">
+                            <div className="dist-bar-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="dist-count">{count}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>}
+
+                {/* Review Controls — Sort + Filters */}
+                {!reviewOnlyMode && <div className="reviews-controls">
+                  <div className="reviews-filter-group">
+                    {reviewRatingFilter && (
+                      <button className="filter-chip active" onClick={() => { setReviewRatingFilter(null); setReviewPage(1) }}>
+                        {reviewRatingFilter} ★ ×
+                      </button>
+                    )}
+                    <button
+                      className={`filter-chip${reviewVerifiedFilter ? ' active' : ''}`}
+                      onClick={() => { setReviewVerifiedFilter(v => !v); setReviewPage(1) }}
+                    >
+                      ✓ Verified Only
+                    </button>
+                  </div>
+                  <select value={reviewSort} onChange={(e) => { setReviewSort(e.target.value); setReviewPage(1) }} className="review-sort-select">
+                    <option value="newest">Newest First</option>
+                    <option value="oldest">Oldest First</option>
+                    <option value="highest">Highest Rated</option>
+                    <option value="lowest">Lowest Rated</option>
+                  </select>
+                </div>}
 
                 {/* Review Form */}
-                {user && (
+                {user && (reviewOnlyMode || canReview || editingReview) && (
                   <form className="review-form" onSubmit={handleReviewSubmit}>
-                    <h4>Write a Review</h4>
+                    {!reviewOnlyMode && <h4>{editingReview ? 'Edit Your Review' : 'Write a Review'}</h4>}
+                    {reviewError && <div className="review-error">{reviewError}</div>}
+
                     <div className="form-group">
-                      <label>Your Rating</label>
-                      <div className="star-rating">
+                      {!reviewOnlyMode && <label>Your Rating</label>}
+                      <div className="star-rating-input">
                         {[1, 2, 3, 4, 5].map(star => (
-                          <button
-                            key={star}
-                            type="button"
-                            className={`star-btn ${star <= reviewForm.rating ? 'active' : ''}`}
-                            onClick={() => setReviewForm(prev => ({ ...prev, rating: star }))}
-                          >
-                            ★
-                          </button>
+                          <button key={star} type="button" className={`star-btn ${star <= reviewForm.rating ? 'active' : ''}`}
+                            onClick={() => setSelectedRating(star)}>★</button>
                         ))}
+                        {!reviewOnlyMode && <span className="rating-label">{['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'][reviewForm.rating]}</span>}
                       </div>
                     </div>
-                    <div className="form-group">
+
+                    {!reviewOnlyMode && <div className="form-group">
+                      <label>Review Title <span className="optional">(optional)</span></label>
+                      <input type="text" value={reviewForm.title} onChange={(e) => setReviewForm(prev => ({ ...prev, title: e.target.value }))} placeholder="Summarize your experience" maxLength={255} />
+                    </div>}
+
+                    {!reviewOnlyMode && <div className="form-group">
                       <label>Your Review</label>
-                      <textarea
-                        value={reviewForm.comment}
-                        onChange={(e) => setReviewForm(prev => ({ ...prev, comment: e.target.value }))}
-                        placeholder="Share your experience with this product..."
-                        rows={4}
-                        required
-                      />
+                      <textarea value={reviewForm.comment} onChange={(e) => setReviewForm(prev => ({ ...prev, comment: e.target.value }))} placeholder="Share your experience with this product..." rows={4} />
+                    </div>}
+
+                    {!reviewOnlyMode && <div className="form-group">
+                      <label>Add Photos <span className="optional">(up to 5)</span></label>
+                      <div className="image-upload-area">
+                        {imagePreviews.map((src, i) => (
+                          <div key={i} className="image-preview-thumb">
+                            <img src={src} alt={`Preview ${i + 1}`} />
+                            <button type="button" className="remove-preview" onClick={() => removeImagePreview(i)}>×</button>
+                          </div>
+                        ))}
+                        {reviewImages.length < 5 && (
+                          <label className="image-upload-btn">
+                            <span>+</span>
+                            <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple onChange={handleImageSelect} hidden />
+                          </label>
+                        )}
+                      </div>
+                    </div>}
+
+                    <div className="review-form-actions">
+                      <button type="submit" className="btn btn-primary" disabled={submitting}>
+                        {submitting ? 'Submitting...' : 'Submit Review'}
+                      </button>
+                      {editingReview && !reviewOnlyMode && <button type="button" className="btn btn-outline" onClick={cancelEditing}>Cancel</button>}
                     </div>
-                    <button type="submit" className="btn btn-primary" disabled={submitting}>
-                      {submitting ? 'Submitting...' : 'Submit Review'}
-                    </button>
                   </form>
                 )}
 
-                {!user && (
-                  <div className="login-prompt">
-                    <p>Please <Link to="/login">login</Link> to write a review.</p>
+                {user && !reviewOnlyMode && hasReviewed && !editingReview && !canReview && (
+                  <div className="already-reviewed-notice">
+                    ✓ You have already reviewed this product.
+                    {currentUserReview && (
+                      <button type="button" className="edit-btn" onClick={() => startEditing(currentUserReview)} style={{ marginLeft: 10 }}>
+                        Edit Your Review
+                      </button>
+                    )}
                   </div>
+                )}
+                {!user && <div className="login-prompt"><p>Please <Link to="/login">log in</Link> to write a review.</p></div>}
+                {user && !reviewOnlyMode && !canReview && !hasReviewed && (
+                  <div className="purchase-required-notice">You must purchase this product before you can leave a review.</div>
                 )}
 
                 {/* Reviews List */}
-                <div className="reviews-list">
-                  {reviews.length > 0 ? (
-                    reviews.map(review => (
-                      <div key={review.review_id} className="review-item">
-                        <div className="review-header">
-                          <div className="reviewer-info">
-                            <div className="reviewer-avatar">
-                              {review.user_name?.charAt(0).toUpperCase() || 'U'}
-                            </div>
-                            <div className="reviewer-details">
-                              <span className="reviewer-name">{review.user_name || 'Anonymous'}</span>
-                              <span className="review-date">
-                                {new Date(review.review_date).toLocaleDateString()}
-                              </span>
-                            </div>
+                {!reviewOnlyMode && <div className="reviews-list">
+                  {reviews.length > 0 ? reviews.map(review => (
+                    <div key={review.review_id} className="review-item">
+                      <div className="review-header">
+                        <div className="reviewer-info">
+                          <div className="reviewer-avatar">
+                            {review.first_name?.charAt(0).toUpperCase() || review.user_name?.charAt(0).toUpperCase() || 'U'}
                           </div>
-                          <div className="review-rating">
-                            {renderStars(review.rating)}
+                          <div className="reviewer-details">
+                            <span className="reviewer-name">{review.user_name || 'Anonymous'}</span>
+                            {review.is_verified_purchase && <span className="verified-badge">✓ Verified Purchase</span>}
+                            <span className="review-date">
+                              {new Date(review.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+                            </span>
                           </div>
                         </div>
-                        <p className="review-comment">{review.comment}</p>
+                        <div className="review-rating">{renderStars(review.rating)}</div>
                       </div>
-                    ))
-                  ) : (
-                    <p className="no-reviews">No reviews yet. Be the first to review this product!</p>
+
+                      {review.title && <h4 className="review-title">{review.title}</h4>}
+                      <p className="review-comment">{review.comment}</p>
+
+                      {review.images && review.images.length > 0 && (
+                        <div className="review-images">
+                          {review.images.map(img => (
+                            <img
+                              key={img.image_id}
+                              src={resolveImageUrl(img.image_url)}
+                              alt="Review"
+                              className="review-thumb"
+                              onClick={() => setLightboxImg(resolveImageUrl(img.image_url))}
+                              onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="review-actions">
+                        {user && currentUserId === Number(review.user_id) && (
+                          <>
+                            <button className="edit-btn" onClick={() => startEditing(review)}>Edit</button>
+                            <button className="delete-btn" onClick={() => handleDeleteReview(review.review_id)}>Delete</button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )) : (
+                    <p className="no-reviews">
+                      {reviewRatingFilter || reviewVerifiedFilter
+                        ? 'No reviews match the current filter. Try removing filters.'
+                        : 'No reviews yet. Be the first to review this product!'}
+                    </p>
                   )}
-                </div>
+                </div>}
+
+                {/* Pagination */}
+                {!reviewOnlyMode && pagination && pagination.totalPages > 1 && (
+                  <div className="review-pagination">
+                    <button disabled={reviewPage <= 1} onClick={() => setReviewPage(p => p - 1)}>← Prev</button>
+                    <span>Page {pagination.page} of {pagination.totalPages}</span>
+                    <button disabled={reviewPage >= pagination.totalPages} onClick={() => setReviewPage(p => p + 1)}>Next →</button>
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
+
+        {/* Image Lightbox (product + review) */}
+        {(lightboxImg || zoomedImage) && (
+          <div className="review-lightbox" onClick={() => { setLightboxImg(null); setZoomedImage(null) }}>
+            <div className="lightbox-content" onClick={e => e.stopPropagation()}>
+              <button className="lightbox-close" onClick={() => { setLightboxImg(null); setZoomedImage(null) }}>×</button>
+              <img src={lightboxImg || zoomedImage} alt="Full size" />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

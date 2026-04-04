@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import ProductCard from '../components/ProductCard'
 import { useCart } from '../context/CartContext'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl } from '../utils/image'
 import api from '../services/api'
 import './Home.css'
 
@@ -42,7 +43,7 @@ function Home() {
         api.get('/categories')
       ])
       
-      const products = productsRes.data || []
+      const products = productsRes.data.products || productsRes.data || []
       
       // Featured products (first 5)
       setFeaturedProducts(products.slice(0, 5))
@@ -97,25 +98,6 @@ function Home() {
     'Cooling': '❄️',
     'Peripherals': '⌨️',
     'Monitors': '🖥️'
-  }
-
-  // Get product-specific placeholder image
-  const getProductImage = (product) => {
-    const name = (product.name || '').toLowerCase()
-    
-    if (name.includes('ryzen') || name.includes('intel') || name.includes('processor')) {
-      return 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=300&h=300&fit=crop'
-    }
-    if (name.includes('rtx') || name.includes('geforce') || name.includes('radeon') || name.includes('gpu')) {
-      return 'https://images.unsplash.com/photo-1587202372775-e229f172b9d7?w=300&h=300&fit=crop'
-    }
-    if (name.includes('ddr') || name.includes('vengeance') || name.includes('memory') || name.includes('ram')) {
-      return 'https://images.unsplash.com/photo-1562976540-1502c2145186?w=300&h=300&fit=crop'
-    }
-    if (name.includes('ssd') || name.includes('samsung') || name.includes('storage') || name.includes('pro')) {
-      return 'https://images.unsplash.com/photo-1597872200969-2b65d56bd16b?w=300&h=300&fit=crop'
-    }
-    return 'https://images.unsplash.com/photo-1591488320449-011701bb6704?w=300&h=300&fit=crop'
   }
 
   const formatNumber = (num) => String(num).padStart(2, '0')
@@ -220,9 +202,9 @@ function Home() {
                   <div className="deal-badge">-{product.discount_percentage}%</div>
                   <div className="deal-image">
                     <img 
-                      src={product.image_url || getProductImage(product)} 
+                      src={getProductImageUrl(product)}
                       alt={product.name}
-                      onError={(e) => { e.target.src = getProductImage(product) }}
+                      onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
                     />
                   </div>
                   <div className="deal-info">
@@ -340,9 +322,9 @@ function Home() {
                 <Link key={product.product_id} to={`/products/${product.product_id}`} className="horizontal-product-card">
                   <div className="horizontal-product-image">
                     <img 
-                      src={product.image_url || getProductImage(product)} 
+                      src={getProductImageUrl(product)}
                       alt={product.name}
-                      onError={(e) => { e.target.src = getProductImage(product) }}
+                      onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
                     />
                     {product.discount_percentage > 0 && (
                       <span className="discount-tag">-{product.discount_percentage}%</span>
@@ -367,7 +349,7 @@ function Home() {
                         <span className="current-price">${parseFloat(product.base_price).toFixed(2)}</span>
                       )}
                     </div>
-                    <button className="add-to-cart-btn" onClick={(e) => { e.preventDefault(); addToCart(product, 1); }}>
+                    <button className="add-to-cart-btn" onClick={(e) => { e.preventDefault(); const sourceRect = e.currentTarget?.getBoundingClientRect?.(); addToCart(product, 1, { sourceRect }); }}>
                       Add to Cart
                     </button>
                   </div>
@@ -474,18 +456,22 @@ function Home() {
         </div>
       </section>
 
-      {/* Newsletter Section */}
-      <section className="newsletter-section">
+      {/* Shop Advertisement Section */}
+      <section className="shop-ad-section">
         <div className="container">
-          <div className="newsletter-content">
-            <h2>🎁 Subscribe for Exclusive Deals</h2>
-            <p>Join our newsletter and get 10% off your first order plus exclusive access to new products and promotions.</p>
-            <form className="newsletter-form-home" onSubmit={(e) => e.preventDefault()}>
-              <input type="email" placeholder="Enter your email address" />
-              <button type="submit" className="btn btn-primary">
-                Subscribe
-              </button>
-            </form>
+          <div className="shop-ad-banner">
+            <span className="shop-ad-chip">Limited Time Offer</span>
+            <h2>Build Your Dream PC with Obsolyx</h2>
+            <p>
+              Shop genuine components from top brands with verified warranty, fast delivery, and expert guidance for every build.
+            </p>
+
+            <div className="shop-ad-highlights" role="list" aria-label="Shop highlights">
+              <span role="listitem">⚡ Up to 30% Off on selected parts</span>
+              <span role="listitem">🚚 Fast and secure delivery</span>
+              <span role="listitem">🛡️ Trusted quality and support</span>
+            </div>
+
           </div>
         </div>
       </section>

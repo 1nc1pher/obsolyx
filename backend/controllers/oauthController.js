@@ -6,13 +6,26 @@ import axios from 'axios'
 const generateToken = (user) => {
   return jwt.sign(
     { id: user.user_id, email: user.email, role_id: user.role_id },
-    process.env.JWT_SECRET || 'obsolyx_secret_key_2024',
+    process.env.JWT_SECRET,
     { expiresIn: '7d' }
   )
 }
 
 // Format user response
 const formatUserResponse = (user) => ({
+  ...(() => {
+    const roleName = String(user.role_name || '').toLowerCase()
+    const isAdmin = roleName === 'admin' || roleName === 'super_admin'
+    const isSuperAdmin = roleName === 'super_admin'
+    const isDelivery = roleName === 'delivery_man'
+    const role = isDelivery ? 'delivery_man' : (isAdmin ? 'admin' : 'buyer')
+    return {
+      role,
+      is_admin: isAdmin,
+      is_super_admin: isSuperAdmin,
+      is_delivery_man: isDelivery
+    }
+  })(),
   id: user.user_id,
   first_name: user.first_name,
   last_name: user.last_name,
@@ -21,7 +34,6 @@ const formatUserResponse = (user) => ({
   phone: user.phone,
   profile_image: user.profile_image,
   role_id: user.role_id,
-  is_admin: user.role_id === 2,
   auth_provider: user.auth_provider
 })
 
@@ -52,7 +64,13 @@ export const googleAuth = async (req, res) => {
     }
 
     // Check if user already exists
-    let result = await pool.query('SELECT * FROM users WHERE email = $1', [email])
+    let result = await pool.query(
+      `SELECT u.*, r.role_name
+       FROM users u
+       LEFT JOIN roles r ON u.role_id = r.role_id
+       WHERE u.email = $1`,
+      [email]
+    )
     let user
 
     if (result.rows.length > 0) {
@@ -72,10 +90,17 @@ export const googleAuth = async (req, res) => {
       result = await pool.query(
         `INSERT INTO users (first_name, last_name, email, google_id, profile_image, auth_provider, is_verified) 
          VALUES ($1, $2, $3, $4, $5, 'google', TRUE) 
-         RETURNING *`,
+         RETURNING user_id`,
         [given_name || 'User', family_name || '', email, googleId, picture]
       )
-      user = result.rows[0]
+      const userResult = await pool.query(
+        `SELECT u.*, r.role_name
+         FROM users u
+         LEFT JOIN roles r ON u.role_id = r.role_id
+         WHERE u.user_id = $1`,
+        [result.rows[0].user_id]
+      )
+      user = userResult.rows[0]
     }
 
     const token = generateToken(user)
@@ -127,7 +152,13 @@ export const facebookAuth = async (req, res) => {
     }
 
     // Check if user already exists
-    let result = await pool.query('SELECT * FROM users WHERE email = $1', [email])
+    let result = await pool.query(
+      `SELECT u.*, r.role_name
+       FROM users u
+       LEFT JOIN roles r ON u.role_id = r.role_id
+       WHERE u.email = $1`,
+      [email]
+    )
     let user
 
     if (result.rows.length > 0) {
@@ -147,10 +178,17 @@ export const facebookAuth = async (req, res) => {
       result = await pool.query(
         `INSERT INTO users (first_name, last_name, email, facebook_id, profile_image, auth_provider, is_verified) 
          VALUES ($1, $2, $3, $4, $5, 'facebook', TRUE) 
-         RETURNING *`,
+         RETURNING user_id`,
         [first_name || 'User', last_name || '', email, facebookId, profilePicture]
       )
-      user = result.rows[0]
+      const userResult = await pool.query(
+        `SELECT u.*, r.role_name
+         FROM users u
+         LEFT JOIN roles r ON u.role_id = r.role_id
+         WHERE u.user_id = $1`,
+        [result.rows[0].user_id]
+      )
+      user = userResult.rows[0]
     }
 
     const token = generateToken(user)

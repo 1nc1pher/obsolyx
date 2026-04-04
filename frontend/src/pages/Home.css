@@ -955,56 +955,72 @@
   line-height: 1.6;
 }
 
-/* Newsletter Section */
-.newsletter-section {
+/* Shop Advertisement Section */
+.shop-ad-section {
   padding: 80px 0;
   background: var(--bg-secondary);
 }
 
-.newsletter-content {
-  text-align: center;
-  max-width: 600px;
+.shop-ad-banner {
+  max-width: 920px;
   margin: 0 auto;
+  padding: 42px;
+  text-align: center;
+  border: 1px solid var(--card-border);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 12% 16%, color-mix(in srgb, var(--primary-color) 20%, transparent) 0%, transparent 42%),
+    radial-gradient(circle at 88% 84%, color-mix(in srgb, var(--info-color) 14%, transparent) 0%, transparent 38%),
+    var(--card-bg);
+  box-shadow: var(--shadow-md);
 }
 
-.newsletter-content h2 {
+.shop-ad-chip {
+  display: inline-block;
+  margin-bottom: 16px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 42%, transparent);
+}
+
+.shop-ad-banner h2 {
   font-size: 32px;
   font-weight: 700;
   color: var(--text-primary);
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
-.newsletter-content p {
+.shop-ad-banner p {
   font-size: 16px;
   color: var(--text-secondary);
-  margin-bottom: 32px;
+  margin: 0 auto 22px;
+  max-width: 700px;
 }
 
-.newsletter-form-home {
+.shop-ad-highlights {
   display: flex;
-  gap: 12px;
-  max-width: 500px;
-  margin: 0 auto;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 24px;
 }
 
-.newsletter-form-home input {
-  flex: 1;
-  padding: 16px 20px;
-  border: 2px solid var(--border-color);
-  border-radius: 12px;
-  font-size: 15px;
-  background: var(--bg-primary);
+.shop-ad-highlights span {
+  padding: 8px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-secondary) 86%, var(--card-bg) 14%);
+  border: 1px solid var(--border-color);
 }
 
-.newsletter-form-home input:focus {
-  outline: none;
-  border-color: var(--primary-color);
-}
-
-.newsletter-form-home .btn {
-  padding: 16px 28px;
-}
 
 /* Responsive */
 @media (max-width: 1200px) {
@@ -1147,10 +1163,14 @@
     grid-template-columns: 1fr;
   }
   
-  .newsletter-form-home {
-    flex-direction: column;
+  .shop-ad-banner {
+    padding: 34px 24px;
   }
-  
+
+  .shop-ad-banner h2 {
+    font-size: 28px;
+  }
+
   .discount-content h2 {
     font-size: 24px;
   }

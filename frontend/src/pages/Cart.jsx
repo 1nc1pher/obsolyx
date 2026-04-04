@@ -2,37 +2,29 @@ import { useContext, useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CartContext } from '../context/CartContext'
 import { AuthContext } from '../context/AuthContext'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl } from '../utils/image'
 import './Cart.css'
 
 function Cart() {
   const { cart, updateQuantity, removeFromCart, clearCart, cartTotal } = useContext(CartContext)
   const { user } = useContext(AuthContext)
   const navigate = useNavigate()
-  const [couponCode, setCouponCode] = useState('')
-  const [couponApplied, setCouponApplied] = useState(false)
 
   // Redirect admin to products page
   useEffect(() => {
-    if (user && user.is_admin) {
-      alert('Admin accounts cannot access the shopping cart. Please use a regular user account.')
+    if (user && (user.is_admin || user.is_delivery_man)) {
+      alert('Only buyer accounts can access the shopping cart.')
       navigate('/products')
     }
   }, [user, navigate])
 
-  const shipping = cartTotal >= 100 ? 0 : 9.99
+  const shipping = cartTotal > 0 ? 9.99 : 0
   const tax = cartTotal * 0.08
-  const discount = couponApplied ? cartTotal * 0.1 : 0
-  const total = cartTotal + shipping + tax - discount
+  const total = cartTotal + shipping + tax
 
   const handleQuantityChange = (cartItemId, newQuantity) => {
     if (newQuantity >= 1) {
       updateQuantity(cartItemId, newQuantity)
-    }
-  }
-
-  const handleApplyCoupon = () => {
-    if (couponCode.toLowerCase() === 'save10') {
-      setCouponApplied(true)
     }
   }
 
@@ -83,8 +75,9 @@ function Cart() {
                 <div className="cart-item-product">
                   <Link to={`/products/${item.product_id}`} className="cart-item-image">
                     <img 
-                      src={item.image_url || 'https://via.placeholder.com/120x120?text=Product'} 
-                      alt={item.name} 
+                      src={getProductImageUrl(item)}
+                      alt={item.name}
+                      onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
                     />
                   </Link>
                   <div className="cart-item-info">
@@ -158,50 +151,18 @@ function Cart() {
               </div>
               <div className="summary-row">
                 <span>Shipping</span>
-                <span>{shipping === 0 ? 'FREE' : `$${shipping.toFixed(2)}`}</span>
+                <span>${shipping.toFixed(2)}</span>
               </div>
               <div className="summary-row">
                 <span>Tax (8%)</span>
                 <span>${tax.toFixed(2)}</span>
               </div>
-              {couponApplied && (
-                <div className="summary-row discount">
-                  <span>Discount (10%)</span>
-                  <span>-${discount.toFixed(2)}</span>
-                </div>
-              )}
             </div>
-
-            <div className="coupon-section">
-              <input
-                type="text"
-                placeholder="Enter coupon code"
-                value={couponCode}
-                onChange={(e) => setCouponCode(e.target.value)}
-                disabled={couponApplied}
-              />
-              <button 
-                onClick={handleApplyCoupon}
-                disabled={couponApplied || !couponCode}
-                className="btn btn-outline"
-              >
-                {couponApplied ? 'Applied' : 'Apply'}
-              </button>
-            </div>
-            {!couponApplied && (
-              <p className="coupon-hint">Try "SAVE10" for 10% off</p>
-            )}
-
+            
             <div className="summary-total">
               <span>Total</span>
               <span>${total.toFixed(2)}</span>
             </div>
-
-            {cartTotal < 100 && (
-              <p className="free-shipping-note">
-                Add ${(100 - cartTotal).toFixed(2)} more for FREE shipping!
-              </p>
-            )}
 
             <button className="btn btn-primary btn-checkout" onClick={handleCheckout}>
               Proceed to Checkout

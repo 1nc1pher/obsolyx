@@ -20,28 +20,37 @@ function Register() {
     password: '',
     confirmPassword: ''
   })
-  const [accountType, setAccountType] = useState('user') // 'user' or 'admin'
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [socialLoading, setSocialLoading] = useState('')
   const [passwordStrength, setPasswordStrength] = useState(0)
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
   // Handle successful registration redirect
   const handleSuccessfulAuth = useCallback((userData) => {
+    if (userData.is_delivery_man) {
+      navigate('/delivery-dashboard')
+      return
+    }
     if (userData.is_admin) {
       navigate('/admin')
-    } else {
-      navigate('/dashboard')
+      return
     }
+    navigate('/dashboard')
   }, [navigate])
 
   useEffect(() => {
     if (user) {
+      if (user.is_delivery_man) {
+        navigate('/delivery-dashboard')
+        return
+      }
       if (user.is_admin) {
         navigate('/admin')
-      } else {
-        navigate('/dashboard')
+        return
       }
+      navigate('/dashboard')
     }
   }, [user, navigate])
 
@@ -91,15 +100,10 @@ function Register() {
         last_name: formData.last_name,
         email: formData.email,
         phone: formData.phone,
-        password: formData.password,
-        role_id: accountType === 'admin' ? 2 : 1
+        password: formData.password
       })
       
-      if (userData.is_admin) {
-        navigate('/admin')
-      } else {
-        navigate('/dashboard')
-      }
+      handleSuccessfulAuth(userData)
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please try again.')
     } finally {
@@ -214,32 +218,7 @@ function Register() {
             <p>Join us to start shopping for the best PC parts</p>
           </div>
 
-          {/* Account Type Toggle */}
-          <div className="login-type-toggle">
-            <button 
-              type="button"
-              className={`toggle-btn ${accountType === 'user' ? 'active' : ''}`}
-              onClick={() => setAccountType('user')}
-            >
-              <span className="toggle-icon">👤</span>
-              User Account
-            </button>
-            <button 
-              type="button"
-              className={`toggle-btn ${accountType === 'admin' ? 'active' : ''}`}
-              onClick={() => setAccountType('admin')}
-            >
-              <span className="toggle-icon">🔐</span>
-              Admin Account
-            </button>
-          </div>
-
-          {accountType === 'admin' && (
-            <div className="admin-notice">
-              <span className="notice-icon">ℹ️</span>
-              Admin accounts have full access to manage products, orders, and users
-            </div>
-          )}
+          {/* Account Type Toggle removed — admin accounts are invite-only */}
 
           <form className="auth-form" onSubmit={handleSubmit}>
             {error && <div className="error-message">{error}</div>}
@@ -298,15 +277,38 @@ function Register() {
 
             <div className="form-group">
               <label htmlFor="password">Password</label>
-              <input
-                type="password"
-                id="password"
-                name="password"
-                value={formData.password}
-                onChange={handleChange}
-                placeholder="Create a strong password"
-                required
-              />
+              <div className="password-input-wrap">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  id="password"
+                  name="password"
+                  value={formData.password}
+                  onChange={handleChange}
+                  placeholder="Create a strong password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.89 1 12c.92-2.6 2.74-4.78 5.06-6.2" />
+                      <path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c5 0 9.27 3.11 11 8a11.78 11.78 0 0 1-1.67 2.92" />
+                      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
+                </button>
+              </div>
               {formData.password && (
                 <div className="password-strength">
                   <div className="strength-bars">
@@ -327,15 +329,38 @@ function Register() {
 
             <div className="form-group">
               <label htmlFor="confirmPassword">Confirm Password</label>
-              <input
-                type="password"
-                id="confirmPassword"
-                name="confirmPassword"
-                value={formData.confirmPassword}
-                onChange={handleChange}
-                placeholder="Confirm your password"
-                required
-              />
+              <div className="password-input-wrap">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  id="confirmPassword"
+                  name="confirmPassword"
+                  value={formData.confirmPassword}
+                  onChange={handleChange}
+                  placeholder="Confirm your password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                >
+                  {showConfirmPassword ? (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.89 1 12c.92-2.6 2.74-4.78 5.06-6.2" />
+                      <path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c5 0 9.27 3.11 11 8a11.78 11.78 0 0 1-1.67 2.92" />
+                      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
+                </button>
+              </div>
               {formData.confirmPassword && formData.password !== formData.confirmPassword && (
                 <span className="field-error">Passwords do not match</span>
               )}
@@ -349,7 +374,7 @@ function Register() {
             </div>
 
             <button type="submit" className="btn btn-primary btn-auth" disabled={loading || socialLoading}>
-              {loading ? 'Creating Account...' : `Create ${accountType === 'admin' ? 'Admin' : 'User'} Account`}
+              {loading ? 'Creating Account...' : 'Create Account'}
             </button>
           </form>
 

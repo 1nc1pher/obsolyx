@@ -1,5 +1,72 @@
 # Obsolyx Project Tracking Notes
-**Last Updated:** February 9, 2026
+**Last Updated:** March 21, 2026
+
+---
+
+## ✅ LATEST SESSION UPDATE: March 21, 2026 (Delivery/Return Workflow + UI Policy Updates)
+
+### Completed in this latest work window
+- ✅ Implemented order delivery lifecycle upgrades:
+  - unique order tracking usage across buyer/admin/delivery flows
+  - delivery person marks delivered, then buyer confirmation checkpoint
+  - delivery earnings aligned with delivery fee and commission logic
+- ✅ Added return and notification workflow:
+  - buyer can submit return request with message for admin
+  - admin can resolve with replacement or cancel-delivery action
+  - role-aware notifications wired for buyer/admin/delivery users
+- ✅ Enforced refund path for no-stock cancellation scenario:
+  - when admin resolves return by canceling delivery, payment status is set to `refunded`
+  - buyer receives explicit refund-related notification text
+- ✅ Expanded navbar notification UX:
+  - bell icon with unread badge
+  - dropdown with recent notifications
+  - mark one / mark all as read
+- ✅ Removed wishlist from buyer-facing product and navigation flows:
+  - removed wishlist access points from navbar, dashboard/profile tabs, product card/detail, and route/provider wiring
+- ✅ Applied role-based navbar/menu policies:
+  - admin no longer sees My Orders option in account popup
+  - admin no longer sees Track Order shortcut
+  - notification/cart ordering adjusted per UI request
+- ✅ Buyer dashboard cleanup completed:
+  - removed left sidebar My Orders shortcut
+  - removed buyer overview sections for Notifications and Top Deals
+- ✅ Help Center policy update completed:
+  - Help Center is FAQ-only (no send-message form)
+  - top-right Help Center link shown only to buyer users
+  - footer customer-service help links now buyer-only
+
+### Current known status
+- Core buyer/admin/delivery flows are working with latest business-rule constraints applied.
+- Static diagnostics on edited frontend/backend files show no current compile/lint errors from these changes.
+
+### Suggested next session focus
+- 🟡 Run an end-to-end role QA pass (buyer, admin, delivery) on live UI flows after recent policy changes.
+- 🟡 Remove any now-unused wishlist code/assets/services for full codebase cleanup.
+
+---
+
+## ✅ PREVIOUS SESSION UPDATE: March 21, 2026 (Stability + Coupon Refactor In Progress)
+
+### Completed in this session
+- ✅ Replaced admin coupon browser prompts with an in-app coupon modal UI.
+- ✅ Added and then removed standalone My Coupons navigation/page per updated requirement.
+- ✅ Refactored coupon system to product-based coupons (admin sets discount by product; no user-entered secret code flow).
+- ✅ Implemented instant unlock checks from cart quantity threshold (3+ units of coupon-linked product).
+- ✅ Added unlock messaging in cart/checkout flow and on order success path.
+- ✅ Removed legacy cart coupon-code entry UX (`SAVE10`) to avoid conflicting behavior.
+- ✅ Updated admin coupon table display to use buyer-facing effective price logic (supports product sale display with strike-through base price).
+- ✅ Improved coupon-product matching reliability:
+  - deterministic coupon selection per product
+  - safer assignment lookup for users
+  - checkout shows only coupons applicable to products currently in cart
+
+### Current known status
+- Core store flows are stable (products/cart/checkout/orders/invoice/admin analytics).
+- Coupon refactor is functional but still under active tuning based on user-side validation.
+
+### Work intentionally paused for tomorrow
+- 🟡 Final coupon behavior verification and any remaining edge-case fixes are deferred to next session.
+- 🟡 Next session target: finish and lock coupon flow exactly to business rule with final QA pass.
 
 ---
 

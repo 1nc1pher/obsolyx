@@ -2,13 +2,24 @@ import { useState, useContext, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CartContext } from '../context/CartContext'
 import { AuthContext } from '../context/AuthContext'
+import { loadStripe } from '@stripe/stripe-js'
+import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js'
 import api from '../services/api'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl } from '../utils/image'
 import './Checkout.css'
 
-function Checkout() {
-  const { cart, cartTotal, clearCart } = useContext(CartContext)
+// Load Stripe once (uses the VITE_STRIPE_PUBLISHABLE_KEY env variable)
+const stripePromise = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY
+  ? loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY)
+  : null
+
+/* ── Inner checkout form (must be inside <Elements>) ────────────────────── */
+function CheckoutForm() {
+  const { cart, cartTotal, clearCart, loading: cartLoading } = useContext(CartContext)
   const { user } = useContext(AuthContext)
   const navigate = useNavigate()
+  const stripe = useStripe()
+  const elements = useElements()
   
   const [step, setStep] = useState(1)
   const [addresses, setAddresses] = useState([])
@@ -17,12 +28,7 @@ function Checkout() {
   const [loading, setLoading] = useState(false)
   const [orderComplete, setOrderComplete] = useState(false)
   const [orderId, setOrderId] = useState(null)
-  const [couponCode, setCouponCode] = useState('')
-  const [couponApplied, setCouponApplied] = useState(false)
-  const [couponDiscount, setCouponDiscount] = useState(0)
-  const [couponError, setCouponError] = useState('')
-  const [applyingCoupon, setApplyingCoupon] = useState(false)
-  
+  const [cardError, setCardError] = useState('')
   const [shippingInfo, setShippingInfo] = useState({
     name: '',
     email: '',
@@ -34,9 +40,9 @@ function Checkout() {
     country: ''
   })
 
-  const shipping = cartTotal >= 100 ? 0 : 9.99
+  const shipping = cartTotal > 0 ? 9.99 : 0
   const tax = cartTotal * 0.08
-  const total = cartTotal + shipping + tax - couponDiscount
+  const total = cartTotal + shipping + tax
 
   useEffect(() => {
     if (!user) {
@@ -44,14 +50,15 @@ function Checkout() {
       return
     }
     
-    // Redirect admin to products page
-    if (user.is_admin) {
-      alert('Admin accounts cannot place orders. Please use a regular user account.')
+    // Redirect non-buyer accounts to products page
+    if (user.is_admin || user.is_delivery_man) {
+      alert('Only buyer accounts can place orders.')
       navigate('/products')
       return
     }
     
-    if (cart.length === 0 && !orderComplete) {
+    // Don't redirect while cart is still loading from the server
+    if (cart.length === 0 && !orderComplete && !cartLoading) {
       navigate('/cart')
       return
     }
@@ -84,48 +91,13 @@ function Checkout() {
     })
   }
 
-  const handleApplyCoupon = async () => {
-    if (!couponCode.trim()) {
-      setCouponError('Please enter a coupon code')
-      return
-    }
-    
-    setApplyingCoupon(true)
-    setCouponError('')
-    
-    try {
-      const response = await api.post('/coupons/validate', {
-        code: couponCode,
-        orderAmount: cartTotal
-      })
-      
-      setCouponApplied(true)
-      setCouponDiscount(response.data.discountAmount)
-      setCouponError('')
-    } catch (error) {
-      setCouponError(error.response?.data?.message || 'Invalid coupon code')
-      setCouponApplied(false)
-      setCouponDiscount(0)
-    } finally {
-      setApplyingCoupon(false)
-    }
-  }
-
-  const handleRemoveCoupon = () => {
-    setCouponCode('')
-    setCouponApplied(false)
-    setCouponDiscount(0)
-    setCouponError('')
-  }
-
   const handlePlaceOrder = async () => {
     setLoading(true)
+    setCardError('')
     try {
-      // First, ensure we have an address
+      // Resolve address
       let addressId = selectedAddress?.address_id
-      
       if (!addressId && shippingInfo.street && shippingInfo.city) {
-        // Create new address
         const addressData = {
           address_type: 'shipping',
           full_name: shippingInfo.name,
@@ -140,29 +112,58 @@ function Checkout() {
         const addressResponse = await api.post('/addresses', addressData)
         addressId = addressResponse.data.address_id
       }
-      
       if (!addressId) {
         alert('Please provide a shipping address')
+        setLoading(false)
         return
       }
-      
+
+      // For credit card: confirm payment FIRST, before creating the order.
+      // The stored procedure clears the cart, so we must only call it after
+      // payment is confirmed.  This prevents "cart is empty" on retry.
+      let stripePaymentIntentId = null
+      if (paymentMethod === 'credit_card') {
+        if (!stripe || !elements) {
+          setCardError('Stripe has not loaded yet. Please wait and try again.')
+          setLoading(false)
+          return
+        }
+        const amountInCents = Math.round(total * 100)
+        const intentRes = await api.post('/payments/create-intent', {
+          amount: amountInCents,
+          currency: 'usd'
+        })
+        const { clientSecret } = intentRes.data
+        const cardElement = elements.getElement(CardElement)
+        const { error, paymentIntent } = await stripe.confirmCardPayment(clientSecret, {
+          payment_method: { card: cardElement }
+        })
+        if (error) {
+          setCardError(error.message)
+          setLoading(false)
+          return
+        }
+        if (paymentIntent.status !== 'succeeded') {
+          setCardError('Payment was not successful. Please try again.')
+          setLoading(false)
+          return
+        }
+        stripePaymentIntentId = paymentIntent.id
+      }
+
+      // Payment succeeded (or COD) — now create the order (which clears the cart)
       const orderData = {
         shipping_address_id: addressId,
         billing_address_id: addressId,
-        payment_method: paymentMethod,
-        coupon_code: couponApplied ? couponCode : null
+        payment_method: paymentMethod === 'credit_card' ? 'credit_card' : 'cash_on_delivery',
+        stripe_payment_intent_id: stripePaymentIntentId
       }
-      
       const response = await api.post('/orders/create', orderData)
       const newOrderId = response.data.order?.order_id
+
       setOrderId(newOrderId)
       setOrderComplete(true)
       clearCart()
-      
-      // Redirect to invoice page
-      setTimeout(() => {
-        navigate(`/invoice/${newOrderId}`)
-      }, 2000)
     } catch (error) {
       console.error('Error placing order:', error)
       alert(error.response?.data?.message || 'Failed to place order. Please try again.')
@@ -172,6 +173,18 @@ function Checkout() {
   }
 
   if (orderComplete) {
+    const handleViewOrder = () => {
+      if (orderId) {
+        navigate(`/orders/${orderId}`)
+        return
+      }
+      navigate('/orders')
+    }
+
+    const handleContinueShopping = () => {
+      navigate('/products')
+    }
+
     return (
       <div className="checkout-page">
         <div className="container">
@@ -181,8 +194,8 @@ function Checkout() {
             <p>Thank you for your purchase. Your order #{orderId} has been placed.</p>
             <p>We'll send you a confirmation email with tracking details shortly.</p>
             <div className="success-actions">
-              <Link to={`/orders/${orderId}`} className="btn btn-primary">View Order</Link>
-              <Link to="/products" className="btn btn-outline">Continue Shopping</Link>
+              <button type="button" className="btn btn-primary" onClick={handleViewOrder}>View Order</button>
+              <button type="button" className="btn btn-outline" onClick={handleContinueShopping}>Continue Shopping</button>
             </div>
           </div>
         </div>
@@ -381,10 +394,32 @@ function Checkout() {
                 
                 <div className="review-section">
                   <h3>Payment Method</h3>
-                  <p>
-                    <strong>💵 Cash on Delivery</strong><br />
-                    Pay with cash when your order is delivered
-                  </p>
+                  <div className="payment-methods">
+                    <label className={`payment-option ${paymentMethod === 'cash_on_delivery' ? 'selected' : ''}`}>
+                      <input type="radio" name="payment" value="cash_on_delivery"
+                        checked={paymentMethod === 'cash_on_delivery'}
+                        onChange={(e) => { setPaymentMethod(e.target.value); setCardError('') }}
+                      />
+                      <span>💵 Cash on Delivery</span>
+                    </label>
+                    {stripePromise && (
+                      <label className={`payment-option ${paymentMethod === 'credit_card' ? 'selected' : ''}`}>
+                        <input type="radio" name="payment" value="credit_card"
+                          checked={paymentMethod === 'credit_card'}
+                          onChange={(e) => { setPaymentMethod(e.target.value); setCardError('') }}
+                        />
+                        <span>💳 Credit / Debit Card</span>
+                      </label>
+                    )}
+                  </div>
+                  {paymentMethod === 'credit_card' && (
+                    <div className="stripe-card-wrapper" style={{ marginTop: '12px', padding: '12px', border: '1px solid #ddd', borderRadius: '8px' }}>
+                      <CardElement options={{
+                        style: { base: { fontSize: '16px', color: '#333', '::placeholder': { color: '#aab7c4' } } }
+                      }} />
+                    </div>
+                  )}
+                  {cardError && <div className="payment-error" style={{ marginTop: '8px' }}>{cardError}</div>}
                 </div>
                 
                 <div className="review-section">
@@ -393,8 +428,9 @@ function Checkout() {
                     {cart.map(item => (
                       <div key={item.product_id} className="review-item">
                         <img 
-                          src={item.image_url || 'https://via.placeholder.com/60x60?text=Product'} 
-                          alt={item.name} 
+                          src={getProductImageUrl(item)}
+                          alt={item.name}
+                          onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
                         />
                         <div className="review-item-info">
                           <span className="name">{item.name}</span>
@@ -432,8 +468,9 @@ function Checkout() {
                   <div key={item.product_id} className="summary-item">
                     <div className="item-image">
                       <img 
-                        src={item.image_url || 'https://via.placeholder.com/60x60?text=Product'} 
-                        alt={item.name} 
+                        src={getProductImageUrl(item)}
+                        alt={item.name}
+                        onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
                       />
                       <span className="item-qty">{item.quantity}</span>
                     </div>
@@ -452,44 +489,13 @@ function Checkout() {
                 </div>
                 <div className="summary-row">
                   <span>Shipping</span>
-                  <span>{shipping === 0 ? 'FREE' : `$${shipping.toFixed(2)}`}</span>
+                  <span>${shipping.toFixed(2)}</span>
                 </div>
                 <div className="summary-row">
                   <span>Tax</span>
                   <span>${tax.toFixed(2)}</span>
                 </div>
-                {couponApplied && (
-                  <div className="summary-row coupon-discount">
-                    <span>Coupon Discount</span>
-                    <span className="discount-amount">-${couponDiscount.toFixed(2)}</span>
-                  </div>
-                )}
               </div>
-              
-              <div className="coupon-section">
-                <input
-                  type="text"
-                  placeholder="Enter coupon code"
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                  disabled={couponApplied}
-                />
-                {!couponApplied ? (
-                  <button 
-                    className="btn-apply-coupon" 
-                    onClick={handleApplyCoupon}
-                    disabled={applyingCoupon}
-                  >
-                    {applyingCoupon ? 'Applying...' : 'Apply'}
-                  </button>
-                ) : (
-                  <button className="btn-remove-coupon" onClick={handleRemoveCoupon}>
-                    Remove
-                  </button>
-                )}
-              </div>
-              {couponError && <div className="coupon-error">{couponError}</div>}
-              {couponApplied && <div className="coupon-success">✓ Coupon applied successfully!</div>}
               
               <div className="summary-total">
                 <span>Total</span>
@@ -506,6 +512,19 @@ function Checkout() {
       </div>
     </div>
   )
+}
+
+/* ── Wrapper that provides the Stripe Elements context ──────────────────── */
+function Checkout() {
+  if (stripePromise) {
+    return (
+      <Elements stripe={stripePromise}>
+        <CheckoutForm />
+      </Elements>
+    )
+  }
+  // Stripe not configured — render without Elements (COD-only mode)
+  return <CheckoutForm />
 }
 
 export default Checkout

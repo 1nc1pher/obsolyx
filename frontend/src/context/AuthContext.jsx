@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useContext, useState } from 'react'
 import api from '../services/api'
 
 export const AuthContext = createContext()
@@ -27,14 +27,8 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
-  // Set token in API headers when it changes
-  useEffect(() => {
-    if (token) {
-      api.defaults.headers.common['Authorization'] = `Bearer ${token}`
-    } else {
-      delete api.defaults.headers.common['Authorization']
-    }
-  }, [token])
+  // Token injection is handled by the request interceptor in api.js
+  // (reads from localStorage on every request — no manual header needed)
 
   const handleAuthSuccess = (userData, authToken) => {
     setUser(userData)
@@ -44,11 +38,11 @@ export const AuthProvider = ({ children }) => {
     setError(null)
   }
 
-  const login = async (email, password) => {
+  const login = async (email, password, role) => {
     setLoading(true)
     setError(null)
     try {
-      const response = await api.post('/users/login', { email, password })
+      const response = await api.post('/users/login', { email, password, role })
       const { user: userData, token: authToken } = response.data
       handleAuthSuccess(userData, authToken)
       return userData
@@ -144,6 +138,7 @@ export const AuthProvider = ({ children }) => {
       loginWithFacebook,
       logout, 
       updateUser,
+      handleAuthSuccess,
       clearError,
       isAuthenticated 
     }}>

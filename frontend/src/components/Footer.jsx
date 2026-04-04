@@ -1,7 +1,11 @@
 import { Link } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
 import './Footer.css'
 
 function Footer() {
+  const { user, isAuthenticated } = useAuth()
+  const isBuyer = isAuthenticated && !user?.is_admin && !user?.is_delivery_man
+
   return (
     <footer className="footer">
       <div className="footer-main">
@@ -55,16 +59,18 @@ function Footer() {
           </div>
 
           {/* Customer Service */}
-          <div className="footer-section">
-            <h4>Customer Service</h4>
-            <ul>
-              <li><Link to="/contact">Help Center</Link></li>
-              <li><Link to="/orders">Track Order</Link></li>
-              <li><Link to="/contact">Returns & Refunds</Link></li>
-              <li><Link to="/contact">Shipping Info</Link></li>
-              <li><Link to="/contact">FAQs</Link></li>
-            </ul>
-          </div>
+          {isBuyer && (
+            <div className="footer-section">
+              <h4>Customer Service</h4>
+              <ul>
+                <li><Link to="/contact">Help Center</Link></li>
+                <li><Link to="/orders">Track Order</Link></li>
+                <li><Link to="/contact">Returns & Refunds</Link></li>
+                <li><Link to="/contact">Shipping Info</Link></li>
+                <li><Link to="/contact">FAQs</Link></li>
+              </ul>
+            </div>
+          )}
 
           {/* Company */}
           <div className="footer-section">

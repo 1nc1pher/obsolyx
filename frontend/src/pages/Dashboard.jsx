@@ -1,31 +1,47 @@
 import { useState, useContext, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AuthContext } from '../context/AuthContext'
-import api from '../services/api'
+import { useDialog } from '../context/DialogContext'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl, resolveImageUrl } from '../utils/image'
+import api, { reviewService } from '../services/api'
 import './Dashboard.css'
 
 function Dashboard() {
   const { user, logout, isAuthenticated } = useContext(AuthContext)
+  const { confirmDialog } = useDialog()
   const navigate = useNavigate()
   
   const [orders, setOrders] = useState([])
-  const [recentDeals, setRecentDeals] = useState([])
   const [stats, setStats] = useState({
     totalOrders: 0,
     totalSpent: 0,
-    pendingOrders: 0,
-    wishlistItems: 0
+    pendingOrders: 0
   })
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('overview')
+
+  // Reviews state
+  const [myReviews, setMyReviews] = useState([])
+  const [eligibleProducts, setEligibleProducts] = useState([])
+  const [reviewForm, setReviewForm] = useState({ product_id: '', rating: 5, title: '', comment: '' })
+  const [reviewImages, setReviewImages] = useState([])
+  const [imagePreviews, setImagePreviews] = useState([])
+  const [reviewSubmitting, setReviewSubmitting] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [editingReview, setEditingReview] = useState(null)
+  const [lightboxImg, setLightboxImg] = useState(null)
 
   useEffect(() => {
     if (!isAuthenticated) {
       navigate('/login')
       return
     }
+    if (user?.is_delivery_man) {
+      navigate('/delivery-dashboard')
+      return
+    }
     fetchDashboardData()
-  }, [isAuthenticated, navigate])
+  }, [isAuthenticated, navigate, user])
 
   const fetchDashboardData = async () => {
     setLoading(true)
@@ -42,18 +58,8 @@ function Dashboard() {
       setStats({
         totalOrders: ordersData.length,
         totalSpent: totalSpent,
-        pendingOrders: pendingOrders,
-        wishlistItems: 0
+        pendingOrders: pendingOrders
       })
-
-      // Fetch products for recent deals
-      const productsRes = await api.get('/products').catch(() => ({ data: [] }))
-      const products = productsRes.data || []
-      const deals = products
-        .filter(p => p.discount_percentage > 0)
-        .sort((a, b) => b.discount_percentage - a.discount_percentage)
-        .slice(0, 4)
-      setRecentDeals(deals)
 
     } catch (error) {
       console.error('Error fetching dashboard data:', error)
@@ -62,7 +68,121 @@ function Dashboard() {
     }
   }
 
-  const handleLogout = () => {
+  // ── Reviews tab data ──────────────────────────────────────────
+  const fetchReviewsData = async () => {
+    try {
+      const [reviewsRes, eligibleRes] = await Promise.all([
+        reviewService.getMyReviews().catch(() => ({ data: [] })),
+        reviewService.getEligible().catch(() => ({ data: [] }))
+      ])
+      setMyReviews(reviewsRes.data || [])
+      setEligibleProducts(eligibleRes.data || [])
+    } catch (error) {
+      console.error('Error fetching reviews data:', error)
+    }
+  }
+
+  useEffect(() => {
+    if (activeTab === 'reviews' && isAuthenticated) fetchReviewsData()
+  }, [activeTab])
+
+  const handleReviewImageSelect = (e) => {
+    const files = Array.from(e.target.files).slice(0, 5 - reviewImages.length)
+    if (!files.length) return
+    setReviewImages(prev => [...prev, ...files])
+    files.forEach(file => {
+      const reader = new FileReader()
+      reader.onloadend = () => setImagePreviews(prev => [...prev, reader.result])
+      reader.readAsDataURL(file)
+    })
+  }
+
+  const removeReviewImagePreview = (index) => {
+    setReviewImages(prev => prev.filter((_, i) => i !== index))
+    setImagePreviews(prev => prev.filter((_, i) => i !== index))
+  }
+
+  const handleReviewSubmit = async (e) => {
+    e.preventDefault()
+    setReviewError('')
+
+    if (!editingReview && !reviewForm.product_id) {
+      setReviewError('Please select a product to review')
+      return
+    }
+
+    setReviewSubmitting(true)
+    try {
+      const formData = new FormData()
+      if (!editingReview) formData.append('product_id', reviewForm.product_id)
+      formData.append('rating', reviewForm.rating)
+      if (reviewForm.title) formData.append('title', reviewForm.title)
+      if (reviewForm.comment) formData.append('comment', reviewForm.comment)
+      reviewImages.forEach(file => formData.append('images', file))
+
+      if (editingReview) {
+        await reviewService.updateReview(editingReview.review_id, formData)
+      } else {
+        await reviewService.createReview(formData)
+      }
+
+      // Reset form
+      setReviewForm({ product_id: '', rating: 5, title: '', comment: '' })
+      setReviewImages([])
+      setImagePreviews([])
+      setEditingReview(null)
+      await fetchReviewsData()
+    } catch (error) {
+      setReviewError(error.response?.data?.message || 'Failed to submit review')
+    } finally {
+      setReviewSubmitting(false)
+    }
+  }
+
+  const startEditReview = (review) => {
+    setEditingReview(review)
+    setReviewForm({
+      product_id: review.product_id,
+      rating: review.rating,
+      title: review.title || '',
+      comment: review.comment || ''
+    })
+    setReviewImages([])
+    setImagePreviews([])
+    setReviewError('')
+  }
+
+  const cancelEditReview = () => {
+    setEditingReview(null)
+    setReviewForm({ product_id: '', rating: 5, title: '', comment: '' })
+    setReviewImages([])
+    setImagePreviews([])
+  }
+
+  const handleDeleteReview = async (reviewId) => {
+    if (!(await confirmDialog('Delete this review permanently?'))) return
+    try {
+      await reviewService.deleteReview(reviewId)
+      await fetchReviewsData()
+    } catch (error) {
+      console.error('Delete failed:', error)
+    }
+  }
+
+  const renderStars = (rating) => {
+    return [...Array(5)].map((_, i) => (
+      <span key={i} className={`star ${i < rating ? 'filled' : ''}`}>★</span>
+    ))
+  }
+
+  const handleLogout = async () => {
+    const confirmed = await confirmDialog('Are you sure to log out?', {
+      title: 'Confirm Logout',
+      cancelText: 'Cancel',
+      confirmText: 'Logout'
+    })
+    if (!confirmed) return
+
     logout()
     navigate('/')
   }
@@ -120,13 +240,6 @@ function Dashboard() {
               Overview
             </button>
             <button 
-              className={`nav-item ${activeTab === 'orders' ? 'active' : ''}`}
-              onClick={() => setActiveTab('orders')}
-            >
-              <span className="icon">📦</span>
-              My Orders
-            </button>
-            <button 
               className={`nav-item ${activeTab === 'profile' ? 'active' : ''}`}
               onClick={() => setActiveTab('profile')}
             >
@@ -139,13 +252,6 @@ function Dashboard() {
             >
               <span className="icon">📍</span>
               Addresses
-            </button>
-            <button 
-              className={`nav-item ${activeTab === 'wishlist' ? 'active' : ''}`}
-              onClick={() => setActiveTab('wishlist')}
-            >
-              <span className="icon">❤️</span>
-              Wishlist
             </button>
             <button className="nav-item logout" onClick={handleLogout}>
               <span className="icon">🚪</span>
@@ -185,13 +291,6 @@ function Dashboard() {
                   <div className="stat-info">
                     <span className="stat-value">{stats.pendingOrders}</span>
                     <span className="stat-label">Pending Orders</span>
-                  </div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-icon wishlist">❤️</div>
-                  <div className="stat-info">
-                    <span className="stat-value">{stats.wishlistItems}</span>
-                    <span className="stat-label">Wishlist Items</span>
                   </div>
                 </div>
               </div>
@@ -241,35 +340,6 @@ function Dashboard() {
                     <Link to="/products" className="btn btn-primary">Start Shopping</Link>
                   </div>
                 )}
-              </section>
-
-              {/* Top Deals for You */}
-              <section className="dashboard-section">
-                <div className="section-header">
-                  <h2>🔥 Top Deals For You</h2>
-                  <Link to="/products" className="view-all">View All Products →</Link>
-                </div>
-                
-                <div className="deals-grid">
-                  {recentDeals.map(product => (
-                    <Link key={product.product_id} to={`/products/${product.product_id}`} className="deal-card">
-                      <div className="deal-discount">-{product.discount_percentage}%</div>
-                      <div className="deal-image">
-                        <span>🖥️</span>
-                      </div>
-                      <div className="deal-info">
-                        <h4>{product.name}</h4>
-                        <p className="deal-brand">{product.brand}</p>
-                        <div className="deal-prices">
-                          <span className="original">${parseFloat(product.base_price).toFixed(2)}</span>
-                          <span className="current">
-                            ${(parseFloat(product.base_price) * (1 - product.discount_percentage / 100)).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
               </section>
 
               {/* Quick Actions */}
@@ -375,19 +445,195 @@ function Dashboard() {
             </section>
           )}
 
-          {activeTab === 'wishlist' && (
-            <section className="wishlist-section">
-              <h1>❤️ My Wishlist</h1>
-              <p className="section-description">Products you've saved for later</p>
-              
-              <div className="empty-state large">
-                <span className="empty-icon">❤️</span>
-                <h3>Your wishlist is empty</h3>
-                <p>Start adding items you love!</p>
-                <Link to="/products" className="btn btn-primary">Browse Products</Link>
-              </div>
+          {activeTab === 'reviews' && (
+            <section className="reviews-section">
+              <h1>⭐ My Reviews</h1>
+              <p className="section-description">Manage your product reviews</p>
+
+              {/* ── Write / Edit Review Form ──────────────── */}
+              {(eligibleProducts.length > 0 || editingReview) && (
+                <div className="dash-review-form-card">
+                  <h3>{editingReview ? 'Edit Review' : 'Write a Review'}</h3>
+
+                  {reviewError && <div className="review-error">{reviewError}</div>}
+
+                  <form onSubmit={handleReviewSubmit}>
+                    {/* Product selector (only for new reviews) */}
+                    {!editingReview && (
+                      <div className="form-group">
+                        <label>Select Product</label>
+                        <select
+                          value={reviewForm.product_id}
+                          onChange={(e) => setReviewForm(prev => ({ ...prev, product_id: e.target.value }))}
+                          required
+                        >
+                          <option value="">-- Choose a product you purchased --</option>
+                          {eligibleProducts.map(p => (
+                            <option key={p.product_id} value={p.product_id}>
+                              {p.product_name} ({p.brand})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {editingReview && (
+                      <div className="editing-product-info">
+                        Editing review for: <strong>{editingReview.product_name}</strong>
+                      </div>
+                    )}
+
+                    <div className="form-group">
+                      <label>Rating</label>
+                      <div className="star-rating-input">
+                        {[1, 2, 3, 4, 5].map(star => (
+                          <button
+                            key={star}
+                            type="button"
+                            className={`star-btn ${star <= reviewForm.rating ? 'active' : ''}`}
+                            onClick={() => setReviewForm(prev => ({ ...prev, rating: star }))}
+                          >
+                            ★
+                          </button>
+                        ))}
+                        <span className="rating-label">
+                          {['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'][reviewForm.rating]}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="form-group">
+                      <label>Title <span className="optional">(optional)</span></label>
+                      <input
+                        type="text"
+                        value={reviewForm.title}
+                        onChange={(e) => setReviewForm(prev => ({ ...prev, title: e.target.value }))}
+                        placeholder="Summarize your experience"
+                        maxLength={255}
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>Your Review</label>
+                      <textarea
+                        value={reviewForm.comment}
+                        onChange={(e) => setReviewForm(prev => ({ ...prev, comment: e.target.value }))}
+                        placeholder="Share your experience..."
+                        rows={4}
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>Photos <span className="optional">(up to 5)</span></label>
+                      <div className="image-upload-area">
+                        {imagePreviews.map((src, i) => (
+                          <div key={i} className="image-preview-thumb">
+                            <img src={src} alt={`Preview ${i + 1}`} />
+                            <button type="button" className="remove-preview" onClick={() => removeReviewImagePreview(i)}>×</button>
+                          </div>
+                        ))}
+                        {reviewImages.length < 5 && (
+                          <label className="image-upload-btn">
+                            <span>+</span>
+                            <input type="file" accept="image/*" multiple onChange={handleReviewImageSelect} hidden />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="review-form-actions">
+                      <button type="submit" className="btn btn-primary" disabled={reviewSubmitting}>
+                        {reviewSubmitting ? 'Submitting...' : editingReview ? 'Update Review' : 'Submit Review'}
+                      </button>
+                      {editingReview && (
+                        <button type="button" className="btn btn-outline" onClick={cancelEditReview}>Cancel</button>
+                      )}
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {eligibleProducts.length === 0 && !editingReview && myReviews.length === 0 && (
+                <div className="empty-state large">
+                  <span className="empty-icon">⭐</span>
+                  <h3>No reviews yet</h3>
+                  <p>Purchase products and come back to share your experience!</p>
+                  <Link to="/products" className="btn btn-primary">Browse Products</Link>
+                </div>
+              )}
+
+              {/* ── Existing Reviews ─────────────────────── */}
+              {myReviews.length > 0 && (
+                <div className="my-reviews-list">
+                  <h3>Your Reviews ({myReviews.length})</h3>
+                  {myReviews.map(review => (
+                    <div key={review.review_id} className="my-review-card">
+                      <div className="my-review-product">
+                        <Link to={`/products/${review.product_id}`} className="my-review-product-link">
+                          <img
+                            src={getProductImageUrl(review)}
+                            alt={review.product_name}
+                            className="my-review-product-img"
+                            onError={(e) => { e.currentTarget.src = FALLBACK_PRODUCT_IMAGE }}
+                          />
+                          <div>
+                            <h4>{review.product_name}</h4>
+                            <span className="my-review-brand">{review.product_brand}</span>
+                          </div>
+                        </Link>
+                      </div>
+
+                      <div className="my-review-content">
+                        <div className="my-review-top">
+                          <div className="my-review-stars">{renderStars(review.rating)}</div>
+                          {review.is_verified_purchase && (
+                            <span className="verified-badge">✓ Verified Purchase</span>
+                          )}
+                          <span className="my-review-date">
+                            {new Date(review.created_at).toLocaleDateString('en-US', {
+                              year: 'numeric', month: 'short', day: 'numeric'
+                            })}
+                          </span>
+                        </div>
+                        {review.title && <h4 className="my-review-title">{review.title}</h4>}
+                        <p className="my-review-comment">{review.comment}</p>
+
+                        {review.images && review.images.length > 0 && (
+                          <div className="review-images">
+                            {review.images.map(img => (
+                              <img
+                                key={img.image_id}
+                                src={resolveImageUrl(img.image_url)}
+                                alt="Review"
+                                className="review-thumb"
+                                onClick={() => setLightboxImg(resolveImageUrl(img.image_url))}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="my-review-actions">
+                          <button className="btn btn-sm btn-outline" onClick={() => startEditReview(review)}>✏️ Edit</button>
+                          <button className="btn btn-sm btn-danger" onClick={() => handleDeleteReview(review.review_id)}>🗑 Delete</button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Lightbox */}
+              {lightboxImg && (
+                <div className="review-lightbox" onClick={() => setLightboxImg(null)}>
+                  <div className="lightbox-content" onClick={e => e.stopPropagation()}>
+                    <button className="lightbox-close" onClick={() => setLightboxImg(null)}>×</button>
+                    <img src={lightboxImg} alt="Review full size" />
+                  </div>
+                </div>
+              )}
             </section>
           )}
+
         </main>
       </div>
     </div>

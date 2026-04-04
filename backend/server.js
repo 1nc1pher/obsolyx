@@ -3,6 +3,8 @@ import cors from 'cors'
 import dotenv from 'dotenv'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import rateLimit from 'express-rate-limit'
+import { handleWebhook } from './controllers/paymentController.js'
 import productRoutes from './routes/productRoutes.js'
 import orderRoutes from './routes/orderRoutes.js'
 import userRoutes from './routes/userRoutes.js'
@@ -17,24 +19,59 @@ import returnRoutes from './routes/returnRoutes.js'
 import specificationRoutes from './routes/specificationRoutes.js'
 import oauthRoutes from './routes/oauthRoutes.js'
 import uploadRoutes from './routes/uploadRoutes.js'
-import couponRoutes from './routes/couponRoutes.js'
+import wishlistRoutes from './routes/wishlistRoutes.js'
+import adminRoutes from './routes/adminRoutes.js'
+import notificationRoutes from './routes/notificationRoutes.js'
 import { errorHandler } from './middleware/errorHandler.js'
 
 dotenv.config()
+
+// Validate required environment variables at startup
+if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET environment variable is not set. Server cannot start.')
+  process.exit(1)
+}
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 const app = express()
 const PORT = process.env.PORT || 5000
+const isProduction = process.env.NODE_ENV === 'production'
+
+// Stripe webhook needs raw body — must be registered BEFORE express.json()
+app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), handleWebhook)
 
 // Middleware
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  // origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  origin: ['http://localhost:5173', 'http://localhost:3000', process.env.FRONTEND_URL].filter(Boolean),
   credentials: true
 }))
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
+
+// Rate limiting
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: isProduction ? 300 : 2000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many requests, please try again later.' }
+})
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProduction ? 50 : 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many authentication attempts, please try again later.' }
+})
+
+app.use('/api/users/login', authLimiter)
+app.use('/api/users/register', authLimiter)
+app.use('/api/users/forgot-password', authLimiter)
+app.use('/api/', generalLimiter)
 
 // Serve uploaded files statically
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')))
@@ -54,7 +91,9 @@ app.use('/api/returns', returnRoutes)
 app.use('/api/specifications', specificationRoutes)
 app.use('/api/auth', oauthRoutes)
 app.use('/api/upload', uploadRoutes)
-app.use('/api/coupons', couponRoutes)
+app.use('/api/wishlist', wishlistRoutes)
+app.use('/api/admin', adminRoutes)
+app.use('/api/notifications', notificationRoutes)
 
 // Health check
 app.get('/api/health', (req, res) => {

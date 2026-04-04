@@ -33,15 +33,8 @@ async function testEnhancements() {
     `)
     console.log('   ✅ Order totals for $150:', totalsResult.rows[0])
     
-    // Test 4: Validate coupon function
-    console.log('\n4️⃣ Testing validate_coupon() function...')
-    const couponResult = await pool.query(`
-      SELECT * FROM validate_coupon('SAVE20', 200.00)
-    `)
-    console.log('   ✅ Coupon validation:', couponResult.rows[0])
-    
-    // Test 5: Advanced product query with CASE statements
-    console.log('\n5️⃣ Testing advanced product query with CASE statements...')
+    // Test 4: Advanced product query with CASE statements
+    console.log('\n4️⃣ Testing advanced product query with CASE statements...')
     const productsResult = await pool.query(`
       SELECT 
         name,
@@ -63,8 +56,8 @@ async function testEnhancements() {
       console.log(`      - ${row.name}: $${row.final_price} (${row.deal_type}, ${row.stock_status})`)
     })
     
-    // Test 6: View query
-    console.log('\n6️⃣ Testing v_product_catalog view...')
+    // Test 5: View query
+    console.log('\n5️⃣ Testing v_product_catalog view...')
     const viewResult = await pool.query(`
       SELECT product_id, name, base_price, stock_status, on_sale
       FROM v_product_catalog
@@ -72,8 +65,8 @@ async function testEnhancements() {
     `)
     console.log('   ✅ Product catalog view:', viewResult.rows)
     
-    // Test 7: Order summary with JOINs and subqueries
-    console.log('\n7️⃣ Testing advanced order query...')
+    // Test 6: Order summary with JOINs and subqueries
+    console.log('\n6️⃣ Testing advanced order query...')
     const orderResult = await pool.query(`
       SELECT 
         o.order_id,
@@ -94,8 +87,8 @@ async function testEnhancements() {
       console.log(`      - Order #${row.order_id}: $${row.total_amount} (${row.priority}) - ${row.customer}`)
     })
     
-    // Test 8: Verify triggers exist
-    console.log('\n8️⃣ Verifying triggers...')
+    // Test 7: Verify triggers exist
+    console.log('\n7️⃣ Verifying triggers...')
     const triggerResult = await pool.query(`
       SELECT trigger_name, event_object_table, action_timing, event_manipulation
       FROM information_schema.triggers

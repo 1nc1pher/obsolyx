@@ -1,21 +1,23 @@
 import { Link } from 'react-router-dom'
 import { useCart } from '../context/CartContext'
 import { useAuth } from '../context/AuthContext'
+import { FALLBACK_PRODUCT_IMAGE, getProductImageUrl } from '../utils/image'
 import './ProductCard.css'
 
 function ProductCard({ product }) {
   const { addToCart } = useCart()
-  const { user } = useAuth()
+  const { user, isAuthenticated } = useAuth()
   
   const handleAddToCart = (e) => {
     e.preventDefault()
     e.stopPropagation()
-    addToCart(product, 1)
+    const sourceRect = e.currentTarget?.getBoundingClientRect?.()
+    addToCart(product, 1, { sourceRect })
   }
 
   const renderStars = (rating) => {
     const stars = []
-    const fullStars = Math.floor(rating || 0)
+    const fullStars = Math.ceil(Number(rating || 0))
     
     for (let i = 0; i < 5; i++) {
       stars.push(
@@ -27,49 +29,60 @@ function ProductCard({ product }) {
     return stars
   }
 
-  // Get category-specific placeholder image
-  const getPlaceholderImage = () => {
-    const category = (product.category_name || product.name || '').toLowerCase()
-    
-    // Use Unsplash API for real product images
-    if (category.includes('processor') || category.includes('cpu') || product.name?.includes('Ryzen') || product.name?.includes('Intel')) {
-      return 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=300&h=300&fit=crop'
+  const productImage = getProductImageUrl(product)
+
+  // Get stock status information
+  const getStockStatus = () => {
+    const stock = product.stock_quantity || 0
+    const lowStockThreshold = 20
+
+    if (stock === 0) {
+      return {
+        status: 'out-of-stock',
+        label: 'Out of Stock',
+        message: 'Soon Available',
+        percentage: 0,
+        color: '#6b7280'
+      }
+    } else if (stock <= 5) {
+      return {
+        status: 'low-stock',
+        label: `Only ${stock} Left`,
+        message: 'Low Stock',
+        percentage: Math.max(8, (stock / lowStockThreshold) * 100),
+        color: '#ef4444'
+      }
+    } else if (stock <= 20) {
+      return {
+        status: 'medium-stock',
+        label: 'In Stock',
+        message: `${stock} Available`,
+        percentage: 66,
+        color: '#f59e0b'
+      }
+    } else {
+      return {
+        status: 'high-stock',
+        label: 'In Stock',
+        message: 'High Availability',
+        percentage: 100,
+        color: '#22c55e'
+      }
     }
-    if (category.includes('graphic') || category.includes('gpu') || product.name?.includes('RTX') || product.name?.includes('GeForce')) {
-      return 'https://images.unsplash.com/photo-1587202372775-e229f172b9d7?w=300&h=300&fit=crop'
-    }
-    if (category.includes('memory') || category.includes('ram') || product.name?.includes('DDR') || product.name?.includes('Vengeance')) {
-      return 'https://images.unsplash.com/photo-1562976540-1502c2145186?w=300&h=300&fit=crop'
-    }
-    if (category.includes('storage') || category.includes('ssd') || product.name?.includes('SSD') || product.name?.includes('Samsung')) {
-      return 'https://images.unsplash.com/photo-1597872200969-2b65d56bd16b?w=300&h=300&fit=crop'
-    }
-    if (category.includes('motherboard')) {
-      return 'https://images.unsplash.com/photo-1518770660439-4636190af475?w=300&h=300&fit=crop'
-    }
-    if (category.includes('power') || category.includes('psu')) {
-      return 'https://images.unsplash.com/photo-1587202372616-b43abea06c2a?w=300&h=300&fit=crop'
-    }
-    if (category.includes('case') || category.includes('chassis')) {
-      return 'https://images.unsplash.com/photo-1587831990711-23ca6441447b?w=300&h=300&fit=crop'
-    }
-    if (category.includes('cool') || category.includes('fan')) {
-      return 'https://images.unsplash.com/photo-1587202372634-32705e3bf49c?w=300&h=300&fit=crop'
-    }
-    // Default PC parts image
-    return 'https://images.unsplash.com/photo-1591488320449-011701bb6704?w=300&h=300&fit=crop'
   }
+
+  const stockStatus = getStockStatus()
 
   return (
     <Link to={`/products/${product.product_id}`} className="product-card">
       <div className="product-image-container">
         <img 
-          src={product.image_url || getPlaceholderImage()} 
+          src={productImage}
           alt={product.name}
           className="product-image"
           loading="lazy"
           onError={(e) => {
-            e.target.src = getPlaceholderImage()
+            e.currentTarget.src = FALLBACK_PRODUCT_IMAGE
           }}
         />
         {product.stock_quantity === 0 && (
@@ -78,7 +91,7 @@ function ProductCard({ product }) {
         {product.stock_quantity > 0 && product.stock_quantity <= 5 && (
           <span className="low-stock-badge">Only {product.stock_quantity} left</span>
         )}
-        {(!user || !user.is_admin) && (
+        {(!user || (!user.is_admin && !user.is_delivery_man)) && (
           <button 
             className="quick-add-btn"
             onClick={handleAddToCart}
@@ -110,15 +123,44 @@ function ProductCard({ product }) {
         </div>
         
         <div className="product-price-row">
-          <span className="product-price">${parseFloat(product.base_price).toFixed(2)}</span>
-          {product.category_name && (
-            <span className="product-category">{product.category_name}</span>
-          )}
+          <div className="product-prices">
+            {product.final_price && parseFloat(product.final_price) < parseFloat(product.base_price) ? (
+              <>
+                <span className="product-price">${parseFloat(product.final_price).toFixed(2)}</span>
+                <span className="product-price-original">${parseFloat(product.base_price).toFixed(2)}</span>
+              </>
+            ) : (
+              <span className="product-price">${parseFloat(product.base_price).toFixed(2)}</span>
+            )}
+          </div>
+          <div className="product-badges">
+            {product.discount_percentage > 0 && (
+              <span className="discount-badge">-{product.discount_percentage}%</span>
+            )}
+            {product.category_name && (
+              <span className="product-category">{product.category_name}</span>
+            )}
+          </div>
         </div>
-        
-        {product.stock_quantity > 0 && (
-          <span className="in-stock-text">In Stock</span>
-        )}
+
+        {/* Stock Status Bar */}
+        <div className="stock-status-section">
+          <div className="stock-status-header">
+            <span className={`stock-status-label ${stockStatus.status}`}>
+              {stockStatus.label}
+            </span>
+            <span className="stock-status-message">{stockStatus.message}</span>
+          </div>
+          <div className="stock-status-bar">
+            <div
+              className={`stock-status-fill ${stockStatus.status}`}
+              style={{
+                width: `${stockStatus.percentage}%`,
+                backgroundColor: stockStatus.color
+              }}
+            />
+          </div>
+        </div>
       </div>
     </Link>
   )

@@ -68,7 +68,7 @@ const uploadCategory = multer({
   fileFilter: imageFilter
 })
 
-// Upload product image
+// Upload product image (single)
 router.post('/product', uploadProduct.single('image'), (req, res) => {
   try {
     if (!req.file) {
@@ -82,6 +82,23 @@ router.post('/product', uploadProduct.single('image'), (req, res) => {
     })
   } catch (error) {
     res.status(500).json({ message: 'Error uploading image', error: error.message })
+  }
+})
+
+// Upload multiple product images (up to 10)
+router.post('/product/multiple', uploadProduct.array('images', 10), (req, res) => {
+  try {
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ message: 'No image files provided' })
+    }
+    
+    const imageUrls = req.files.map(file => `/uploads/products/${file.filename}`)
+    res.json({ 
+      message: `${req.files.length} image(s) uploaded successfully`,
+      imageUrls 
+    })
+  } catch (error) {
+    res.status(500).json({ message: 'Error uploading images', error: error.message })
   }
 })
 

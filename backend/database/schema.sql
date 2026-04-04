@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS roles (
 );
 
 -- Insert default roles
-INSERT INTO roles (role_name) VALUES ('user'), ('admin') ON CONFLICT (role_name) DO NOTHING;
+INSERT INTO roles (role_name) VALUES ('buyer'), ('admin'), ('super_admin'), ('delivery_man') ON CONFLICT (role_name) DO NOTHING;
 
 -- Users table
 CREATE TABLE IF NOT EXISTS users (
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS products (
     name VARCHAR(255) NOT NULL,
     description TEXT,
     base_price DECIMAL(10, 2) NOT NULL,
+    purchase_cost DECIMAL(10, 2) NOT NULL DEFAULT 0,
     discount_percentage DECIMAL(5, 2) DEFAULT 0,
     stock_quantity INTEGER DEFAULT 0,
     category_id INTEGER REFERENCES categories(category_id) ON DELETE SET NULL,
@@ -101,6 +102,7 @@ CREATE TABLE IF NOT EXISTS cart_items (
 -- Orders table
 CREATE TABLE IF NOT EXISTS orders (
     order_id SERIAL PRIMARY KEY,
+    order_tracking_id VARCHAR(40) UNIQUE,
     user_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
     shipping_address_id INTEGER REFERENCES addresses(address_id) ON DELETE SET NULL,
     billing_address_id INTEGER REFERENCES addresses(address_id) ON DELETE SET NULL,
@@ -110,6 +112,13 @@ CREATE TABLE IF NOT EXISTS orders (
     tax_amount DECIMAL(10, 2) DEFAULT 0,
     total_amount DECIMAL(10, 2) NOT NULL,
     payment_status VARCHAR(50) DEFAULT 'pending',
+    delivery_person_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+    delivery_fee DECIMAL(10, 2) DEFAULT 0,
+    delivery_commission DECIMAL(10, 2) DEFAULT 0,
+    delivery_picked_at TIMESTAMP,
+    delivered_at TIMESTAMP,
+    customer_confirmed_at TIMESTAMP,
+    delivery_payment_status VARCHAR(50) DEFAULT 'pending',
     notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -123,6 +132,7 @@ CREATE TABLE IF NOT EXISTS order_items (
     product_name VARCHAR(255) NOT NULL,
     quantity INTEGER NOT NULL,
     unit_price DECIMAL(10, 2) NOT NULL,
+    unit_cost_at_purchase DECIMAL(10, 2),
     total_price DECIMAL(10, 2) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -185,22 +195,6 @@ CREATE TABLE IF NOT EXISTS wishlist_items (
     UNIQUE(wishlist_id, product_id)
 );
 
--- Coupons table
-CREATE TABLE IF NOT EXISTS coupons (
-    coupon_id SERIAL PRIMARY KEY,
-    code VARCHAR(50) UNIQUE NOT NULL,
-    description TEXT,
-    discount_type VARCHAR(20) NOT NULL,
-    discount_value DECIMAL(10, 2) NOT NULL,
-    minimum_order_amount DECIMAL(10, 2) DEFAULT 0,
-    max_uses INTEGER,
-    used_count INTEGER DEFAULT 0,
-    start_date TIMESTAMP,
-    end_date TIMESTAMP,
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
 -- Shipping Methods table
 CREATE TABLE IF NOT EXISTS shipping_methods (
     shipping_method_id SERIAL PRIMARY KEY,
@@ -213,6 +207,34 @@ CREATE TABLE IF NOT EXISTS shipping_methods (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Returns table
+CREATE TABLE IF NOT EXISTS returns (
+    return_id SERIAL PRIMARY KEY,
+    order_id INTEGER REFERENCES orders(order_id) ON DELETE CASCADE,
+    requested_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+    return_reason TEXT,
+    customer_message TEXT,
+    admin_message TEXT,
+    return_status VARCHAR(50) DEFAULT 'requested',
+    admin_action VARCHAR(50) DEFAULT 'pending',
+    replacement_product_id INTEGER REFERENCES products(product_id) ON DELETE SET NULL,
+    resolved_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+    requested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP
+);
+
+-- Return Items table
+CREATE TABLE IF NOT EXISTS return_items (
+    return_item_id SERIAL PRIMARY KEY,
+    return_id INTEGER REFERENCES returns(return_id) ON DELETE CASCADE,
+    order_item_id INTEGER REFERENCES order_items(order_item_id),
+    requested_quantity INTEGER NOT NULL DEFAULT 1,
+    reason TEXT,
+    condition VARCHAR(50),
+    CONSTRAINT return_items_requested_quantity_chk CHECK (requested_quantity >= 1),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Notifications table
 CREATE TABLE IF NOT EXISTS notifications (
     notification_id SERIAL PRIMARY KEY,
@@ -220,15 +242,48 @@ CREATE TABLE IF NOT EXISTS notifications (
     type VARCHAR(50) NOT NULL,
     title VARCHAR(255) NOT NULL,
     message TEXT,
+    related_order_id INTEGER REFERENCES orders(order_id) ON DELETE SET NULL,
+    related_return_id INTEGER REFERENCES returns(return_id) ON DELETE SET NULL,
     is_read BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE OR REPLACE FUNCTION set_order_tracking_id()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.order_id IS NULL THEN
+        NEW.order_id := nextval(pg_get_serial_sequence('orders', 'order_id'));
+    END IF;
+
+    IF NEW.order_tracking_id IS NULL OR LENGTH(TRIM(NEW.order_tracking_id)) = 0 THEN
+        NEW.order_tracking_id := CONCAT(
+            'OBS-',
+            TO_CHAR(COALESCE(NEW.created_at, CURRENT_TIMESTAMP), 'YYYYMMDD'),
+            '-',
+            LPAD(COALESCE(NEW.order_id, 0)::TEXT, 8, '0')
+        );
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_set_order_tracking_id ON orders;
+CREATE TRIGGER trg_set_order_tracking_id
+BEFORE INSERT ON orders
+FOR EACH ROW
+EXECUTE FUNCTION set_order_tracking_id();
 
 -- Create indexes for better performance
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(order_status);
+CREATE INDEX IF NOT EXISTS idx_orders_delivery_person ON orders(delivery_person_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_tracking_id ON orders(order_tracking_id);
+CREATE INDEX IF NOT EXISTS idx_returns_order_status ON returns(order_id, return_status);
+CREATE INDEX IF NOT EXISTS idx_returns_requested_by ON returns(requested_by);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, is_read, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_cart_items_cart ON cart_items(cart_id);
 CREATE INDEX IF NOT EXISTS idx_reviews_product ON reviews(product_id);
 CREATE INDEX IF NOT EXISTS idx_addresses_user ON addresses(user_id);
@@ -263,10 +318,8 @@ INSERT INTO products (name, description, base_price, discount_percentage, stock_
 ('Logitech G Pro X Superlight', 'Ultra-lightweight wireless gaming mouse', 159.99, 20, 60, 9, 'Logitech', 'G Pro X Superlight', '{"weight": "63g", "sensor": "HERO 25K", "battery": "70 hours", "wireless": true}')
 ON CONFLICT DO NOTHING;
 
--- Insert product images
-INSERT INTO product_images (product_id, image_url, is_primary, display_order)
-SELECT product_id, '/images/products/placeholder.jpg', true, 1 FROM products
-ON CONFLICT DO NOTHING;
+-- Product images are populated from uploads or explicit product image seed scripts.
+-- Do not insert legacy placeholder URLs here.
 
 -- Insert shipping methods
 INSERT INTO shipping_methods (name, description, base_cost, estimated_days_min, estimated_days_max) VALUES

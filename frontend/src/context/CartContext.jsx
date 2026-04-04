@@ -17,6 +17,60 @@ export const CartProvider = ({ children }) => {
   const [cart, setCart] = useState({ items: [], totalAmount: 0, itemCount: 0 })
   const [loading, setLoading] = useState(false)
 
+  const [toastMessage, setToastMessage] = useState(null)
+
+  const showToast = (message) => {
+    setToastMessage(message)
+    setTimeout(() => setToastMessage(null), 4000)
+  }
+
+  const normalizeCart = (rawCart) => {
+    const items = Array.isArray(rawCart?.items) ? rawCart.items : []
+    const totalAmount = Number(
+      rawCart?.totalAmount ?? rawCart?.total_amount ??
+      items.reduce((sum, item) => sum + (parseFloat(item.base_price || item.price || 0) * Number(item.quantity || 0)), 0)
+    )
+
+    return {
+      ...rawCart,
+      items,
+      totalAmount,
+      // Badge must show distinct cart items, not total quantity.
+      itemCount: items.length
+    }
+  }
+
+  const triggerFirstCartAddAnimation = (sourceRect) => {
+    const safeRect = sourceRect
+      ? {
+          left: Number(sourceRect.left) || 0,
+          top: Number(sourceRect.top) || 0,
+          width: Number(sourceRect.width) || 0,
+          height: Number(sourceRect.height) || 0
+        }
+      : null
+
+    window.dispatchEvent(
+      new CustomEvent('obsolyx:first-cart-add', {
+        detail: { sourceRect: safeRect }
+      })
+    )
+  }
+
+  const fetchCart = async () => {
+    if (!user) return
+    try {
+      setLoading(true)
+      const cartRes = await api.get(`/cart/${user.id}`)
+      const fetchedCart = cartRes.data
+      setCart(normalizeCart(fetchedCart))
+    } catch (error) {
+      console.error('Error fetching cart:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (isAuthenticated && user) {
       fetchCart()
@@ -25,7 +79,7 @@ export const CartProvider = ({ children }) => {
       try {
         const savedCart = localStorage.getItem('obsolyx-cart')
         if (savedCart) {
-          setCart(JSON.parse(savedCart))
+          setCart(normalizeCart(JSON.parse(savedCart)))
         }
       } catch (e) {
         localStorage.removeItem('obsolyx-cart')
@@ -33,20 +87,9 @@ export const CartProvider = ({ children }) => {
     }
   }, [isAuthenticated, user])
 
-  const fetchCart = async () => {
-    if (!user) return
-    try {
-      setLoading(true)
-      const response = await api.get(`/cart/${user.id}`)
-      setCart(response.data)
-    } catch (error) {
-      console.error('Error fetching cart:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
+  const addToCart = async (product, quantity = 1, options = {}) => {
+    const shouldAnimateFirstAdd = Number(cart.itemCount || 0) === 0
 
-  const addToCart = async (product, quantity = 1) => {
     if (isAuthenticated && user) {
       try {
         console.log('Adding to cart:', { product, quantity })
@@ -58,15 +101,22 @@ export const CartProvider = ({ children }) => {
           quantity
         })
         console.log('Add to cart response:', response.data)
-        fetchCart()
-        alert('Product added to cart successfully!')
+        await fetchCart()
+        if (shouldAnimateFirstAdd) {
+          triggerFirstCartAddAnimation(options.sourceRect)
+        }
+        showToast('Product added to cart successfully!')
+        return { success: true, firstAddAnimated: shouldAnimateFirstAdd }
       } catch (error) {
         console.error('Error adding to cart:', error)
         console.error('Error response:', error.response?.data)
-        alert(error.response?.data?.message || 'Failed to add product to cart')
+        const msg = error.response?.data?.message || 'Failed to add product to cart'
+        showToast(msg)
+        return { success: false, firstAddAnimated: false }
       }
     } else {
       // Guest cart
+      let shouldTriggerAnimation = false
       setCart(prev => {
         const existingItem = prev.items.find(item => item.product_id === product.product_id)
         let newItems
@@ -84,12 +134,20 @@ export const CartProvider = ({ children }) => {
         const newCart = {
           items: newItems,
           totalAmount: newItems.reduce((sum, item) => sum + (parseFloat(item.base_price) * item.quantity), 0),
-          itemCount: newItems.reduce((sum, item) => sum + item.quantity, 0)
+          itemCount: newItems.length
         }
+
+        shouldTriggerAnimation = Number(prev.itemCount || 0) === 0 && newCart.itemCount > 0
         
         localStorage.setItem('obsolyx-cart', JSON.stringify(newCart))
         return newCart
       })
+
+      if (shouldTriggerAnimation) {
+        triggerFirstCartAddAnimation(options.sourceRect)
+      }
+
+      return { success: true, firstAddAnimated: shouldTriggerAnimation }
     }
   }
 
@@ -97,7 +155,7 @@ export const CartProvider = ({ children }) => {
     if (isAuthenticated) {
       try {
         await api.put(`/cart/items/${cartItemId}`, { quantity })
-        fetchCart()
+        await fetchCart()
       } catch (error) {
         console.error('Error updating cart:', error)
       }
@@ -112,7 +170,7 @@ export const CartProvider = ({ children }) => {
         const newCart = {
           items: newItems,
           totalAmount: newItems.reduce((sum, item) => sum + (parseFloat(item.base_price) * item.quantity), 0),
-          itemCount: newItems.reduce((sum, item) => sum + item.quantity, 0)
+          itemCount: newItems.length
         }
         
         localStorage.setItem('obsolyx-cart', JSON.stringify(newCart))
@@ -135,7 +193,7 @@ export const CartProvider = ({ children }) => {
         const newCart = {
           items: newItems,
           totalAmount: newItems.reduce((sum, item) => sum + (parseFloat(item.base_price) * item.quantity), 0),
-          itemCount: newItems.reduce((sum, item) => sum + item.quantity, 0)
+          itemCount: newItems.length
         }
         localStorage.setItem('obsolyx-cart', JSON.stringify(newCart))
         return newCart
@@ -169,6 +227,30 @@ export const CartProvider = ({ children }) => {
       clearCart,
       fetchCart 
     }}>
+      {toastMessage && (
+        <div style={{
+          position: 'fixed',
+          top: '20px',
+          right: '20px',
+          backgroundColor: toastMessage.includes('Failed') ? '#f44336' : '#4caf50',
+          color: 'white',
+          padding: '16px 24px',
+          borderRadius: '8px',
+          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          zIndex: 9999,
+          fontWeight: 'bold',
+          transition: 'all 0.3s ease',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '12px'
+        }}>
+          <span>{toastMessage}</span>
+          <button 
+            onClick={() => setToastMessage(null)}
+            style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', fontSize: '18px' }}
+          >×</button>
+        </div>
+      )}
       {children}
     </CartContext.Provider>
   )

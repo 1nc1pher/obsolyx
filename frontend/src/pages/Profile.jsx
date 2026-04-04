@@ -1,11 +1,13 @@
 import { useState, useContext, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AuthContext } from '../context/AuthContext'
+import { useDialog } from '../context/DialogContext'
 import api from '../services/api'
 import './Profile.css'
 
 function Profile() {
-  const { user, logout } = useContext(AuthContext)
+  const { user, logout, updateUser } = useContext(AuthContext)
+  const { confirmDialog } = useDialog()
   const navigate = useNavigate()
   
   const [activeTab, setActiveTab] = useState('profile')
@@ -14,9 +16,10 @@ function Profile() {
   const [loading, setLoading] = useState(true)
   
   const [profileData, setProfileData] = useState({
-    name: '',
+    first_name: '',
+    last_name: '',
     email: '',
-    phone_number: ''
+    phone: ''
   })
   
   const [newAddress, setNewAddress] = useState({
@@ -38,9 +41,10 @@ function Profile() {
     }
     
     setProfileData({
-      name: user.name || '',
+      first_name: user.first_name || '',
+      last_name: user.last_name || '',
       email: user.email || '',
-      phone_number: user.phone_number || ''
+      phone: user.phone || ''
     })
     
     fetchUserData()
@@ -49,10 +53,20 @@ function Profile() {
   const fetchUserData = async () => {
     setLoading(true)
     try {
-      const [addressesRes, ordersRes] = await Promise.all([
+      const [profileRes, addressesRes, ordersRes] = await Promise.all([
+        api.get('/users/profile'),
         api.get('/addresses'),
         api.get('/orders')
       ])
+
+      const profile = profileRes.data || {}
+      setProfileData({
+        first_name: profile.first_name || user?.first_name || '',
+        last_name: profile.last_name || user?.last_name || '',
+        email: profile.email || user?.email || '',
+        phone: profile.phone || user?.phone || ''
+      })
+
       setAddresses(addressesRes.data)
       setOrders(ordersRes.data.slice(0, 5))
     } catch (error) {
@@ -66,7 +80,15 @@ function Profile() {
     e.preventDefault()
     setSaving(true)
     try {
-      await api.put('/users/profile', profileData)
+      const payload = {
+        first_name: profileData.first_name,
+        last_name: profileData.last_name,
+        phone: profileData.phone
+      }
+      const res = await api.put('/users/profile', payload)
+      if (res.data?.user) {
+        updateUser(res.data.user)
+      }
       setMessage({ type: 'success', text: 'Profile updated successfully!' })
     } catch (error) {
       setMessage({ type: 'error', text: 'Failed to update profile' })
@@ -93,17 +115,23 @@ function Profile() {
   }
 
   const handleDeleteAddress = async (addressId) => {
-    if (window.confirm('Are you sure you want to delete this address?')) {
-      try {
-        await api.delete(`/addresses/${addressId}`)
-        fetchUserData()
-      } catch (error) {
-        console.error('Error deleting address:', error)
-      }
+    if (!(await confirmDialog('Are you sure you want to delete this address?'))) return
+    try {
+      await api.delete(`/addresses/${addressId}`)
+      fetchUserData()
+    } catch (error) {
+      console.error('Error deleting address:', error)
     }
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const confirmed = await confirmDialog('Are you sure to log out?', {
+      title: 'Confirm Logout',
+      cancelText: 'Cancel',
+      confirmText: 'Logout'
+    })
+    if (!confirmed) return
+
     logout()
     navigate('/')
   }
@@ -147,13 +175,6 @@ function Profile() {
                 Addresses
               </button>
               <button 
-                className={activeTab === 'wishlist' ? 'active' : ''}
-                onClick={() => setActiveTab('wishlist')}
-              >
-                <span className="icon">♡</span>
-                Wishlist
-              </button>
-              <button 
                 className={activeTab === 'settings' ? 'active' : ''}
                 onClick={() => setActiveTab('settings')}
               >
@@ -185,31 +206,40 @@ function Profile() {
                 <form className="profile-form" onSubmit={handleProfileUpdate}>
                   <div className="form-row">
                     <div className="form-group">
-                      <label>Full Name</label>
+                      <label>First Name</label>
                       <input
                         type="text"
-                        value={profileData.name}
-                        onChange={(e) => setProfileData({ ...profileData, name: e.target.value })}
-                        placeholder="Your name"
+                        value={profileData.first_name}
+                        onChange={(e) => setProfileData({ ...profileData, first_name: e.target.value })}
+                        placeholder="Your first name"
                       />
                     </div>
                     <div className="form-group">
-                      <label>Email Address</label>
+                      <label>Last Name</label>
                       <input
-                        type="email"
-                        value={profileData.email}
-                        onChange={(e) => setProfileData({ ...profileData, email: e.target.value })}
-                        placeholder="Your email"
+                        type="text"
+                        value={profileData.last_name}
+                        onChange={(e) => setProfileData({ ...profileData, last_name: e.target.value })}
+                        placeholder="Your last name"
                       />
                     </div>
                   </div>
                   <div className="form-row">
                     <div className="form-group">
+                      <label>Email Address</label>
+                      <input
+                        type="email"
+                        value={profileData.email}
+                        readOnly
+                        placeholder="Your email"
+                      />
+                    </div>
+                    <div className="form-group">
                       <label>Phone Number</label>
                       <input
                         type="tel"
-                        value={profileData.phone_number}
-                        onChange={(e) => setProfileData({ ...profileData, phone_number: e.target.value })}
+                        value={profileData.phone}
+                        onChange={(e) => setProfileData({ ...profileData, phone: e.target.value })}
                         placeholder="Your phone number"
                       />
                     </div>
@@ -376,21 +406,6 @@ function Profile() {
                     <p>Add an address for faster checkout</p>
                   </div>
                 )}
-              </div>
-            )}
-
-            {/* Wishlist Tab */}
-            {activeTab === 'wishlist' && (
-              <div className="profile-section">
-                <h2>My Wishlist</h2>
-                <p className="section-desc">Products you've saved for later</p>
-                
-                <div className="empty-state">
-                  <span className="icon">♡</span>
-                  <h3>Your wishlist is empty</h3>
-                  <p>Start adding products you love</p>
-                  <Link to="/products" className="btn btn-primary">Browse Products</Link>
-                </div>
               </div>
             )}
 

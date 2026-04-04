@@ -186,8 +186,15 @@ export const createTables = async () => {
       CREATE TABLE IF NOT EXISTS returns (
         return_id SERIAL PRIMARY KEY,
         order_id INTEGER REFERENCES orders(order_id) ON DELETE CASCADE,
+        requested_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
         return_reason TEXT,
+        customer_message TEXT,
+        admin_message TEXT,
         return_status VARCHAR(50) DEFAULT 'requested',
+        admin_action VARCHAR(50) DEFAULT 'pending',
+        replacement_product_id INTEGER REFERENCES products(product_id) ON DELETE SET NULL,
+        resolved_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+        resolved_at TIMESTAMP,
         requested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `)
@@ -200,6 +207,21 @@ export const createTables = async () => {
         order_item_id INTEGER REFERENCES order_items(order_item_id),
         reason TEXT,
         condition VARCHAR(50),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `)
+
+    // Notifications table
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        notification_id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(user_id) ON DELETE CASCADE,
+        type VARCHAR(50) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        message TEXT,
+        related_order_id INTEGER REFERENCES orders(order_id) ON DELETE SET NULL,
+        related_return_id INTEGER REFERENCES returns(return_id) ON DELETE SET NULL,
+        is_read BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `)

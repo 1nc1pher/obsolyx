@@ -91,12 +91,8 @@ DECLARE
     v_tax DECIMAL;
     v_total DECIMAL;
 BEGIN
-    -- Conditional shipping calculation
-    IF p_subtotal >= p_free_shipping_threshold THEN
-        v_shipping := 0;
-    ELSE
-        v_shipping := 10;
-    END IF;
+    -- Always charge delivery so logistics remains sustainable
+    v_shipping := GREATEST(COALESCE(p_free_shipping_threshold, 10), 0);
     
     -- Tax calculation
     v_tax := ROUND(p_subtotal * p_tax_rate, 2);
@@ -106,58 +102,6 @@ BEGIN
     
     -- Return table result
     RETURN QUERY SELECT p_subtotal, v_shipping, v_tax, v_total;
-END;
-$$ LANGUAGE plpgsql;
-
--- Function 4: Validate coupon with multiple conditions
-CREATE OR REPLACE FUNCTION validate_coupon(
-    p_coupon_code VARCHAR,
-    p_order_total DECIMAL
-) RETURNS TABLE(
-    is_valid BOOLEAN,
-    discount_amount DECIMAL,
-    coupon_id INTEGER,
-    message VARCHAR
-) AS $$
-DECLARE
-    v_coupon RECORD;
-    v_is_valid BOOLEAN := FALSE;
-    v_discount DECIMAL := 0;
-    v_message VARCHAR(200);
-BEGIN
-    -- Subquery to get active coupon
-    SELECT * INTO v_coupon
-    FROM coupons
-    WHERE code = UPPER(p_coupon_code) AND is_active = TRUE;
-    
-    IF NOT FOUND THEN
-        v_message := 'Coupon not found or inactive';
-        RETURN QUERY SELECT v_is_valid, v_discount, NULL::INTEGER, v_message;
-        RETURN;
-    END IF;
-    
-    -- Multiple conditional validations
-    IF v_coupon.start_date IS NOT NULL AND v_coupon.start_date > CURRENT_DATE THEN
-        v_message := 'Coupon not yet valid';
-    ELSIF v_coupon.end_date IS NOT NULL AND v_coupon.end_date < CURRENT_DATE THEN
-        v_message := 'Coupon has expired';
-    ELSIF p_order_total < v_coupon.minimum_order_amount THEN
-        v_message := 'Order total below minimum requirement';
-    ELSIF v_coupon.max_uses IS NOT NULL AND v_coupon.used_count >= v_coupon.max_uses THEN
-        v_message := 'Coupon usage limit reached';
-    ELSE
-        v_is_valid := TRUE;
-        v_message := 'Coupon valid';
-        
-        -- Calculate discount using CASE
-        v_discount := CASE v_coupon.discount_type
-            WHEN 'percentage' THEN ROUND(p_order_total * v_coupon.discount_value / 100, 2)
-            WHEN 'fixed' THEN v_coupon.discount_value
-            ELSE 0
-        END;
-    END IF;
-    
-    RETURN QUERY SELECT v_is_valid, v_discount, v_coupon.coupon_id, v_message;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -172,8 +116,7 @@ CREATE OR REPLACE PROCEDURE process_order(
     p_billing_address_id INTEGER,
     p_payment_method VARCHAR,
     OUT p_order_id INTEGER,
-    OUT p_message VARCHAR,
-    p_coupon_code VARCHAR DEFAULT NULL
+    OUT p_message VARCHAR
 ) AS $$
 DECLARE
     v_cart_id INTEGER;
@@ -181,9 +124,7 @@ DECLARE
     v_subtotal DECIMAL := 0;
     v_shipping DECIMAL;
     v_tax DECIMAL;
-    v_discount DECIMAL := 0;
     v_total DECIMAL;
-    v_coupon_id INTEGER;
     v_item_count INTEGER := 0;
 BEGIN
     -- Get cart ID
@@ -223,41 +164,37 @@ BEGIN
     -- Calculate shipping and tax using function
     SELECT shipping_cost, tax_amount INTO v_shipping, v_tax
     FROM calculate_order_totals(v_subtotal);
+
+    v_shipping := GREATEST(COALESCE(v_shipping, 0), 10);
     
-    -- Validate coupon if provided
-    IF p_coupon_code IS NOT NULL THEN
-        SELECT discount_amount, coupon_id INTO v_discount, v_coupon_id
-        FROM validate_coupon(p_coupon_code, v_subtotal)
-        WHERE is_valid = TRUE;
-    END IF;
-    
-    v_total := v_subtotal + v_shipping + v_tax - COALESCE(v_discount, 0);
+    v_total := v_subtotal + v_shipping + v_tax;
     
     -- Create order
     INSERT INTO orders (
         user_id, shipping_address_id, billing_address_id, 
-        order_status, subtotal, shipping_cost, tax_amount, total_amount
+        order_status, subtotal, shipping_cost, tax_amount, total_amount, delivery_fee, delivery_commission
     ) VALUES (
         p_user_id, p_shipping_address_id, 
         COALESCE(p_billing_address_id, p_shipping_address_id),
-        'pending', v_subtotal, v_shipping, v_tax, v_total
+        'pending', v_subtotal, v_shipping, v_tax, v_total, v_shipping, ROUND(v_subtotal * 0.05, 2)
     ) RETURNING order_id INTO p_order_id;
     
     -- Create order items with loop
     FOR v_item IN (
-        SELECT ci.*, p.name, p.base_price, p.discount_percentage
+        SELECT ci.*, p.name, p.base_price, p.discount_percentage, COALESCE(p.purchase_cost, 0) AS purchase_cost
         FROM cart_items ci
         JOIN products p ON ci.product_id = p.product_id
         WHERE ci.cart_id = v_cart_id
     ) LOOP
         INSERT INTO order_items (
-            order_id, product_id, product_name, quantity, unit_price, total_price
+            order_id, product_id, product_name, quantity, unit_price, unit_cost_at_purchase, total_price
         ) VALUES (
             p_order_id,
             v_item.product_id,
             v_item.name,
             v_item.quantity,
             calculate_discounted_price(v_item.base_price, v_item.discount_percentage),
+            v_item.purchase_cost,
             calculate_discounted_price(v_item.base_price, v_item.discount_percentage) * v_item.quantity
         );
         
@@ -273,11 +210,6 @@ BEGIN
     -- Create payment record
     INSERT INTO payments (order_id, payment_method, payment_status, amount)
     VALUES (p_order_id, COALESCE(p_payment_method, 'cash_on_delivery'), 'pending', v_total);
-    
-    -- Update coupon usage if applied
-    IF v_coupon_id IS NOT NULL THEN
-        UPDATE coupons SET used_count = used_count + 1 WHERE coupon_id = v_coupon_id;
-    END IF;
     
     p_message := 'Order processed successfully';
     
@@ -705,7 +637,7 @@ $$ LANGUAGE plpgsql;
 DO $$
 BEGIN
     RAISE NOTICE '✅ PL/SQL enhancements created successfully!';
-    RAISE NOTICE '   - Functions: 4 (price calculation, stock status, order totals, coupon validation)';
+    RAISE NOTICE '   - Functions: 3 (price calculation, stock status, order totals)';
     RAISE NOTICE '   - Procedures: 3 (order processing, status updates, sales reports)';
     RAISE NOTICE '   - Triggers: 5 (timestamps, stock validation, order automation)';
     RAISE NOTICE '   - Views: 4 (product catalog, order summary, top products, customer stats)';
